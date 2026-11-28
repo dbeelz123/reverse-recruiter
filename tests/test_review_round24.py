@@ -264,7 +264,7 @@ class QualifiedTargets(SampleCase):
              "saved_job_ids": ["ext-northwind-freight-sr-pm"], "listings": []}), encoding="utf-8")
         after = metrics.totals(self.P())
         self.assertEqual(after["phone_pdfs"], 2)
-        self.assertEqual(after["ranked_when"], "now")
+        self.assertEqual(after["phone_when"], "now")
         self.assertEqual(after["phone_ranked"], 2)               # both are on the ranked list today
         self.assertEqual(after["ranked"], before["ranked"] - 1)  # the known funnel loses the second one too
         self.assertIn("(now)", self.ok("metrics.py", "--data", self.data))
@@ -289,7 +289,7 @@ class QualifiedTargets(SampleCase):
         r = [x for x in read(self.data / "6-system/metrics.json")["rounds"] if x["round"] == 2][0]
         self.assertNotIn("phone_ranked_end", r)  # the earlier recording's count went with the old ranked_end
         t = metrics.totals(self.P())
-        self.assertEqual((t["ranked_when"], t["phone_ranked"]), ("now", 0))
+        self.assertEqual((t["phone_when"], t["phone_ranked"]), ("now", 0))
         self.assertEqual(t["ranked"], r["ranked_end"])
 
 

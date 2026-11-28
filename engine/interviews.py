@@ -71,6 +71,13 @@ def find_round(job, rnd, create=False):
     return iv
 
 
+def earlier_sittings(iv):
+    """The earlier sittings of a round held again, as a list of objects; a hand-edited value of another shape
+    (a number, text, odd items in the list) counts as none."""
+    e = iv.get("earlier")
+    return [x for x in e if isinstance(x, dict)] if isinstance(e, list) else []
+
+
 def short(job):
     return f"{(job.get('company') or '').split(' (')[0]}: {job.get('title')}"
 
@@ -95,7 +102,7 @@ def due_items(job, today, soon=0):
                                + ": run the staleness gate and the primer check"))
         # A thank-you is owed for every sitting that took place: the round as it stands once debriefed, and each
         # earlier sitting of a round held again (schedule --reopen), which was debriefed by definition.
-        owed = [e.get("thank_you") for e in iv.get("earlier") or [] if isinstance(e, dict)]
+        owed = [e.get("thank_you") for e in earlier_sittings(iv)]
         owed += [iv.get("thank_you")] if iv.get("status") == "done" else []
         for ty in owed:
             ty = ty if isinstance(ty, dict) else {}
@@ -162,7 +169,7 @@ def schedule(P, job, a):
         # an interview that took place, so it is kept, apart, under "earlier"; left on the round it would mix into
         # the new sitting's debrief, and its sent thank-you would pass for the new one's.
         first = {k: iv.pop(k) for k in ("date", "with", "format", "debrief", "thank_you") if k in iv}
-        iv.setdefault("earlier", []).append(first)
+        iv["earlier"] = earlier_sittings(iv) + [first]
         iv["date"] = None
         kept = (f"; the sitting of {first.get('date') or 'an unknown date'} and its debrief are kept under "
                 f"\"earlier\" on the round")
@@ -239,16 +246,29 @@ def debrief(P, job, a):
 
 def sent(P, job, a):
     iv = find_round(job, a.round)
-    # A round held again keeps each earlier sitting's thank-you. While the new sitting hasn't been debriefed, a
-    # thank-you reported as sent is for the latest earlier sitting that still owes one; marking the new sitting
-    # instead would leave that one owed for good and make the new one read as sent before the interview.
-    waiting = [e for e in iv.get("earlier") or [] if isinstance(e, dict) and isinstance(e.get("thank_you"), dict)
-               and not e["thank_you"].get("sent")]
-    if waiting and iv.get("status") != "done":
-        waiting[-1]["thank_you"]["sent"] = a.date
-        which = f" (for the sitting of {waiting[-1].get('date') or 'an unknown date'})"
+    # A thank-you reported as sent goes to the sitting that has owed one longest: each earlier sitting of a round
+    # held again (schedule --reopen), oldest first, then the round as it stands once it is debriefed. So every
+    # sitting can be marked, in the order the notes fell due, by running `sent` once per note.
+    owing = [e for e in earlier_sittings(iv) if isinstance(e.get("thank_you"), dict)
+             and not e["thank_you"].get("sent")]
+    if iv.get("status") == "done" and isinstance(iv.get("thank_you"), dict) and not iv["thank_you"].get("sent"):
+        owing.append(iv)
+    if owing:
+        owing[0]["thank_you"]["sent"] = a.date
+        which = (f" (for the sitting of {owing[0].get('date') or 'an unknown date'})"
+                 if owing[0] is not iv or earlier_sittings(iv) else "")
     else:
-        iv.setdefault("thank_you", {})["sent"] = a.date
+        # Nothing recorded as owed: the note went out before the debrief was recorded, or no recipients were
+        # given. That only makes sense for a sitting that has taken place: marking one still to come would make
+        # its thank-you read as sent before the interview, and the debrief keeps the mark.
+        held = day(iv.get("date"))
+        if iv.get("status") == "scheduled" and not (held and held <= dt.date.today()):
+            sys.exit(f"{short(job)}: round {a.round} is scheduled for {iv.get('date') or 'a date to confirm'} "
+                     f"and no earlier sitting owes a thank-you, so there is nothing to mark as sent. Record the "
+                     f"debrief first, or check the round number.")
+        if not isinstance(iv.get("thank_you"), dict):  # missing, or hand-edited into text: start a proper one
+            iv["thank_you"] = {}
+        iv["thank_you"]["sent"] = a.date
         which = ""
     save(P, job)
     print(f"{short(job)}: round {a.round} thank-you sent {a.date}{which}")
@@ -271,7 +291,7 @@ def lessons(P):
     rounds = []
     for j in jobs:
         for iv in j.get("interviews") or []:
-            sittings = [dict(e, round=iv.get("round")) for e in iv.get("earlier") or [] if isinstance(e, dict)]
+            sittings = [dict(e, round=iv.get("round")) for e in earlier_sittings(iv)]
             rounds += [(j, s) for s in sittings + [iv] if s.get("debrief")]
     if not rounds:
         print("No debriefs yet.")

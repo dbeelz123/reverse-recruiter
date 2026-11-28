@@ -136,7 +136,15 @@ def main():
             if pipeline:
                 prior["pipeline"] = pipeline
             if interviews:
-                prior["interviews"] = interviews
+                # Rounds kept from an earlier removal stay (a re-saved job starts a new record, without the
+                # rounds the tombstone holds). A round this record also holds, by round number and date, is the
+                # same sitting in its newer state (a thank-you marked sent since, say): the record's version
+                # replaces the kept one, so its debrief is never counted twice.
+                kept = prior.get("interviews") if isinstance(prior.get("interviews"), list) else []
+                sitting = lambda iv: (str(iv.get("round")), iv.get("date")) if isinstance(iv, dict) else None
+                mine = {sitting(iv) for iv in interviews} - {None}
+                prior["interviews"] = [iv for iv in kept if sitting(iv) not in mine and iv not in interviews] \
+                    + interviews
             write_json(tomb_p, tombs)
             done.append("tombstone updated (removed before)")
         if not rec and prior is not None and jid not in owned and jid not in reviews:

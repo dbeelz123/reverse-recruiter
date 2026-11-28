@@ -18,7 +18,11 @@
     "9100000008",
     "9100000099"
    ],
-   "events": []
+   "events": [],
+   "phone_ids_end": [],
+   "phone_ranked_end": 0,
+   "rec_ids_end": [],
+   "rec_ranked_end": 0
   },
   {
    "round": 2,
@@ -41,7 +45,11 @@
     "9100000099",
     "ext-northwind-freight-sr-pm"
    ],
-   "events": []
+   "events": [],
+   "phone_ids_end": [],
+   "phone_ranked_end": 0,
+   "rec_ids_end": [],
+   "rec_ranked_end": 0
   }
  ]
 }

@@ -12,9 +12,11 @@
 #     purpose; anyone else's, as on a cherry-picked commit, is checked for private terms).
 # A file added in one commit and removed in the next is still caught: the push publishes both commits.
 # Which commits the remote "doesn't have yet": those after the remote's current commit for that ref; for a new ref,
-# those on no remote-tracking branch of that remote; and when the push names an address or a remote never fetched,
-# those on no remote-tracking branch at all. A clone with no remote-tracking branches has no published history to
-# go by, so every commit is checked.
+# those on no remote-tracking branch of that remote (a push that names an address is matched to the configured
+# remote with that address). For a remote this clone has never fetched, nothing is known about what it holds, and
+# what some other remote holds proves nothing (a private backup may hold commits that were never checked): every
+# commit is checked, unless `git config reverse-recruiter.published <commit>` names one the user vouches for as
+# already public, in which case only the commits after it are.
 #
 # git passes the remote's name and address as $1 and $2, and one line per ref on standard input:
 #   <local ref> <local object> <remote ref> <remote object>
@@ -22,12 +24,16 @@
 hook=pre-push
 . "$(dirname "$0")/lib.sh"
 need_terms
+# The push sends the objects as they are; a replacement set up with `git replace` must not be what is checked.
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_REPLACE_OBJECTS
 
 zero=0000000000000000000000000000000000000000
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 dir="$tmp/c"  # one short folder, reused for each commit (long paths under a 40-character name can exceed Windows' limit)
 n=0
+fresh=
 me="$(git config user.name) <$(git config user.email)>"
 
 # scan <file> <what it is> [extra scan options]: stops the push when the scan finds something.
@@ -39,18 +45,57 @@ scan() {
         printf '%s\n' "$out"
         echo "pre-push: $what failed the privacy scan."
         echo "Push blocked. Nothing has left this machine: change it, then push again."
+        if [ -n "$fresh" ]; then
+            echo "(This clone has no record of what that remote holds, so the whole history was checked. If the remote"
+            echo " already holds branches, fetch it first (git fetch <its name>); an empty remote has nothing to fetch."
+            echo " If the history up to some commit is already public elsewhere and you vouch for it:"
+            echo " git config reverse-recruiter.published <the commit's full hash>.)"
+        fi
         exit 1
     fi
 }
 
 # identities <label>: reads "Name <address>" lines; those that aren't this clone's own user are checked for private
-# terms. The "@" is written out as " at ", so an address is not reported just for being one.
+# terms. An address there is not reported just for being one (privacy_scan.py --identity).
 identities() {
-    others=$(grep -vxF "$me" | sort -u | sed 's/@/ at /g')
+    others=$(grep -vxF -e "$me" | sort -u)
     [ -z "$others" ] && return 0
-    printf '%s\n' "$others" > "$tmp/identity.txt"
-    scan "$tmp/identity.txt" "$1 (set git config user.name and user.email to your own public identity if this is you)"
+    printf '%s\n' "$others" > "$tmp/people.txt"
+    scan "$tmp/people.txt" "$1 (set git config user.name and user.email to your own public identity if this is you)" --identity
 }
+
+# The remote this push goes to, when git was given an address instead of a name: a configured remote fetched from
+# that address is the same place, and its remote-tracking branches say what it already holds.
+target=$1
+if [ -z "$(git for-each-ref --count=1 "refs/remotes/$target/")" ]; then
+    for r in $(git remote); do
+        if [ "$(git remote get-url "$r" 2>/dev/null)" = "$2" ]; then
+            target=$r
+            break
+        fi
+    done
+fi
+# Remote-tracking branches describe the address a remote is FETCHED from. When the push goes somewhere else (the
+# remote has a separate push address, or the address given is not the one it is fetched from), they say nothing
+# about the place being pushed to, so the target counts as unknown.
+if [ "$(git remote get-url "$target" 2>/dev/null)" != "$2" ]; then
+    target=
+fi
+# For a target this clone knows nothing about (a new remote, never fetched), reverse-recruiter.published may name a
+# commit the user vouches for as already public; without it every commit is checked. It must be a full commit
+# hash: a branch name, HEAD or a tag moves, and would switch the check off for good.
+published=$(git config --get reverse-recruiter.published)
+if [ -n "$published" ]; then
+    case "$published" in
+        *[!0-9a-f]*) full= ;;
+        *) [ "${#published}" -eq 40 ] || [ "${#published}" -eq 64 ] && full=1 || full= ;;
+    esac
+    if [ -z "$full" ] || ! git cat-file -e "$published^{commit}" 2>/dev/null; then
+        echo "pre-push: reverse-recruiter.published is \"$published\", which is not the full hash of a commit here."
+        echo "  Set it to a full commit hash (git rev-parse <commit>), or unset it: git config --unset reverse-recruiter.published"
+        exit 1
+    fi
+fi
 
 while read -r lref lsha rref rsha; do
     [ -z "$lsha" ] && continue
@@ -66,6 +111,9 @@ while read -r lref lsha rref rsha; do
         git cat-file tag "$obj" > "$tmp/tag.txt" || { echo "pre-push: could not read the tag $lref; push blocked."; exit 1; }
         sed '1,/^$/d' "$tmp/tag.txt" > "$tmp/tag-message.txt"
         scan "$tmp/tag-message.txt" "the message of the tag $rref" --message --final
+        # The tag object carries the name it was made with, which can differ from the ref it is pushed as.
+        sed -n '1,/^$/s/^tag //p' "$tmp/tag.txt" > "$tmp/tag-name.txt"
+        scan "$tmp/tag-name.txt" "the name stored in the tag $rref"
         # (A function fed by a pipe runs in a subshell, so its exit is passed on by hand.)
         sed -n 's/^tagger \(.*\) [0-9][0-9]* [-+][0-9][0-9]*$/\1/p' "$tmp/tag.txt" | identities "the tagger of $rref" || exit 1
         obj=$(sed -n '1s/^object //p' "$tmp/tag.txt")
@@ -79,10 +127,17 @@ while read -r lref lsha rref rsha; do
     # The commits this push adds (see the top of this file).
     if [ "$rsha" != "$zero" ] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
         commits=$(git rev-list "$rsha..$obj") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
-    elif [ -n "$(git for-each-ref --count=1 "refs/remotes/$1/")" ]; then
-        commits=$(git rev-list "$obj" --not --remotes="$1") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
+    elif [ -n "$target" ] && [ -n "$(git for-each-ref --count=1 "refs/remotes/$target/")" ]; then
+        commits=$(git rev-list "$obj" --not --remotes="$target") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
+    elif [ -n "$published" ]; then
+        commits=$(git rev-list "$obj" --not "$published") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
     else
-        commits=$(git rev-list "$obj" --not --remotes) || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
+        # Nothing is known about what this target holds. What another remote holds proves nothing here (a private
+        # backup may hold commits that were never checked), so every commit is checked.
+        commits=$(git rev-list "$obj") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
+        fresh=1
+        # Said up front: a long history takes a few seconds per commit, and silence would look like a hang.
+        echo "pre-push: nothing is known about what this remote holds, so the whole history is checked ($(printf '%s\n' "$commits" | grep -c .) commits; this can take a few minutes)." >&2
     fi
     for c in $commits; do
         short=$(git rev-parse --short "$c")

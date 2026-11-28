@@ -26,7 +26,8 @@ Run it on the engine after every change meant for the public repo, and on the wh
 --message scans commit messages (scripts/hooks/commit-msg): a co-author trailer's no-reply address is the one address
 not reported as an email address (it is still checked for terms), and what git itself adds in the editor (the diff
 below `git commit -v`'s scissors line, the instructions block) is left out. --message --final scans finished messages
-read from commits and tags (scripts/hooks/pre-push): nothing is left out of those.
+read from commits and tags (scripts/hooks/pre-push): nothing is left out of those. --identity scans a list of
+commit authors, committers or taggers: an address there is not reported for being one, and is checked for terms.
 """
 import argparse
 import html
@@ -167,32 +168,57 @@ def read_text(f):
 #   - the instructions block: "# Please enter the commit message ..." and the comment lines after it, which name
 #     the branch, the author and the changed files.
 SCISSORS = re.compile(r"(?m)^# -+ >8 -+[ \t\r]*\n# Do not modify or remove the line above\.[ \t\r]*$")
-TEMPLATE = re.compile(r"(?m)^# Please enter (?:the|a) commit message [^\n]*\n(?:[ \t\r]*\n|#[^\n]*\n?)*\Z")
+TEMPLATE_START = re.compile(r"# Please enter (?:the|a) commit message ")
 # A trailer that names who else worked on the commit ("Co-Authored-By: Name <address>") carries an address by
 # design. A no-reply address there (the mailbox "noreply", or a "noreply" label in the domain, as in GitHub's
 # "id+account" at users.noreply.github.com) is not reported as an email address. It is still checked for private
 # terms, like the name beside it: such an address can spell out an account name.
 TRAILER_ADDRESS = re.compile(
-    r"(?im)^(\s*[a-z-]+-by:[^<>\n]*<)"
+    r"(?i)^(\s*[a-z-]+-by:[^<>\n]*<)"
     r"((?:no-?reply)@[^<>\s@]+|[^<>\s@]+@(?:[^<>\s@.]+\.)*no-?reply\.[^<>\s@]+)"
     r"(>[ \t\r]*)$")
+
+
+def without_template(text):
+    """`text` without git's instructions block: the "# Please enter the commit message ..." line and what follows
+    it, when everything from there to the end is comment lines and blank lines, as git writes it. With anything
+    else below it (a line someone typed, a trailer a tool added), nothing is removed. One pass over the lines: an
+    earlier pattern for this could take minutes on a block followed by a trailer."""
+    lines = text.split("\n")
+    tail = len(lines)  # where the run of comment and blank lines that ends the text begins
+    while tail and (not lines[tail - 1].strip() or lines[tail - 1].startswith("#")):
+        tail -= 1
+    for i in range(tail, len(lines)):
+        if TEMPLATE_START.match(lines[i]):
+            return "\n".join(lines[:i])
+    return text
 
 
 def message_text(text, final=False):
     """A commit message as it will be published. While it is being written (`final` False: the commit-msg hook),
     git's own additions are left out: the diff below the scissors line and the instructions block. A finished
     message (`final`: the pre-push hook reads it from the commit) holds neither, so nothing is left out of it and a
-    look-alike line typed into the message hides nothing. In both, a co-author trailer's no-reply address stops
-    reading as an email address ("@" becomes " at "), and stays in the text for the terms check."""
-    if not final:
-        text = SCISSORS.split(text)[0]
-        text = TEMPLATE.sub("", text)
-    return TRAILER_ADDRESS.sub(lambda m: m.group(1) + m.group(2).replace("@", " at ") + m.group(3), text)
+    look-alike line typed into the message hides nothing."""
+    if final:
+        return text
+    return without_template(SCISSORS.split(text)[0])
 
 
-def scan(paths, words, allow_file=None, skip=True, message=False, final=False):
+def no_reply_spelled_out(line):
+    """A line with a co-author trailer's no-reply address written so it no longer reads as an email address ("@"
+    becomes " at "). Used for the pattern check only: the terms are checked on the line as it stands, since a
+    private term may itself be an address."""
+    return TRAILER_ADDRESS.sub(lambda m: m.group(1) + m.group(2).replace("@", " at ") + m.group(3), line)
+
+
+def scan(paths, words, allow_file=None, skip=True, message=False, final=False, identity=False):
     term_rxs = [(f"private term '{w}'", *term_rx(w)) for w in words]
     pattern_rxs = [(name, re.compile(p)) for name, p in PATTERNS.items()]
+    # What a line of a file's text is checked for besides the terms. A list of commit identities (`identity`)
+    # is made of addresses, so an address is not reported there for being one; in a commit message (`message`)
+    # only a co-author trailer's no-reply address is let off. The terms are always checked on the line as it is.
+    text_patterns = [p for p in pattern_rxs if not (identity and p[0] == "email address")]
+    for_patterns = no_reply_spelled_out if message else (lambda line: line)
     hits = 0
     for root in paths:
         allow = allowed(allow_file or (root / ".privacy-allow" if root.is_dir() else None))
@@ -244,7 +270,8 @@ def scan(paths, words, allow_file=None, skip=True, message=False, final=False):
                 if IGNORE in line and f.name == "privacy_scan.py":  # only the scanner's own pattern lines
                     continue
                 line = unallowed(line)
-                for name in line_hits(line, term_rxs, pattern_rxs):
+                for name in (list(line_hits(line, term_rxs, []))
+                             + list(line_hits(for_patterns(line), [], text_patterns))):
                     hits += 1
                     print(f"{shown}:{n}: {name}: {line.strip()[:120]}")
             # A term of several words wrapped over a line break ("First" ending one line, "Last" starting the next).
@@ -273,6 +300,10 @@ def main():
     ap.add_argument("--final", action="store_true",
                     help="with --message: the messages are finished ones read from commits or tags, so nothing is "
                          "left out of them (the pre-push hook)")
+    ap.add_argument("--identity", action="store_true",
+                    help="the files list commit authors, committers or taggers ('Name <address>'): an address is "
+                         "not reported for being one; names and addresses are still checked for your terms "
+                         "(the pre-push hook)")
     a = ap.parse_args()
     if a.final and not a.message:
         ap.error("--final goes with --message")
@@ -297,7 +328,7 @@ def main():
     if missing:
         print("Nothing to scan at: " + ", ".join(missing) + ". Check the path; nothing was scanned.")
         sys.exit(2)
-    hits = scan(targets, words, a.allow, skip=not a.no_skip, message=a.message, final=a.final)
+    hits = scan(targets, words, a.allow, skip=not a.no_skip, message=a.message, final=a.final, identity=a.identity)
     print(f"{hits} hit{'' if hits == 1 else 's'} in {', '.join(t.name for t in targets)} "
           f"({len(words)} private terms + {len(PATTERNS)} patterns)")
     sys.exit(1 if hits else 0)

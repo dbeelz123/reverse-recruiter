@@ -417,17 +417,17 @@ def table(P):
     if rows:
         t = totals(P)
         pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "–"
-        be = "are" if t["ranked_when"] == "now" else "were"
+        phone_be = "are" if t["phone_when"] == "now" else "were"
         if t["phone_pdfs"]:
             lab = untracked_label(t["phone_pdfs"], t["rec_pdfs"]).replace(", ", " and ")
             out.append(f"| **Total, known funnel** (leaves out {lab}) | **{t['processed']}** | **{t['decided']}** "
                        f"| **{t['pdfs']}** | **{t['ranked']}** {t['ranked_label']} |")
             if t["phone_pdfs"] - t["rec_pdfs"]:
                 out.append(f"| Phone triage (listings unknown) | unknown | unknown | {t['phone_pdfs'] - t['rec_pdfs']} "
-                           f"| {t['phone_ranked'] - t['rec_ranked']} {t['ranked_label']} |")
+                           f"| {t['phone_ranked'] - t['rec_ranked']} {t['phone_label']} |")
             if t["rec_pdfs"]:
                 out.append(f"| Recommendation saves (listings unknown) | unknown | unknown | {t['rec_pdfs']} "
-                           f"| {t['rec_ranked']} {t['ranked_label']} |")
+                           f"| {t['rec_ranked']} {t['phone_label']} |")
         else:
             out.append(f"| **Total** | **{t['processed']}** | **{t['decided']}** | **{t['pdfs']}** "
                        f"| **{t['ranked']}** {t['ranked_label']} |")
@@ -435,21 +435,21 @@ def table(P):
         out.append(f"Conversion so far: {pct(t['decided'], t['processed'])} of job listings processed reached a "
                    f"LinkedIn baseline match (your triage call); the agent's deep-fit review covered "
                    f"{pct(t['pdfs'], t['decided'])} as many jobs as that stage (it also takes alert and direct saves); "
-                   f"{pct(t['ranked'], t['pdfs'])} of deep-fit reviews {be} qualified targets {t['ranked_when']}. Out of "
-                   f"{t['processed']} job listings, {t['ranked']} {be} qualified targets "
+                   f"{pct(t['ranked'], t['pdfs'])} of deep-fit reviews were qualified targets {t['ranked_when']}. Out of "
+                   f"{t['processed']} job listings, {t['ranked']} were qualified targets "
                    f"({pct(t['ranked'], t['processed'])}).")
         if t["phone_pdfs"] - t["rec_pdfs"]:
             out.append("")
             out.append(f"Phone triage: {t['phone_pdfs'] - t['rec_pdfs']} saves made on a phone from LinkedIn alerts, "
                        f"judged on LinkedIn's match signal alone; how many listings were seen behind them is unknown. "
                        f"They are left out of the known funnel and the per-100 numbers; "
-                       f"{t['phone_ranked'] - t['rec_ranked']} of them {be} qualified targets {t['ranked_when']}.")
+                       f"{t['phone_ranked'] - t['rec_ranked']} of them {phone_be} qualified targets {t['phone_when']}.")
         if t["rec_pdfs"]:
             out.append("")
             out.append(f"Recommendation saves: {t['rec_pdfs']} saves from LinkedIn's job recommendations, judged on "
                        f"LinkedIn's match signal alone; how many recommendations were seen behind them is unknown. They "
-                       f"are left out of the known funnel and the per-100 numbers; {t['rec_ranked']} of them {be} "
-                       f"qualified targets {t['ranked_when']}.")
+                       f"are left out of the known funnel and the per-100 numbers; {t['rec_ranked']} of them {phone_be} "
+                       f"qualified targets {t['phone_when']}.")
     return "\n".join(out)
 
 
@@ -469,25 +469,36 @@ def totals(P):
     # The stored counts hold only for the saves they were counted over. A phone or recommendation run file added or
     # corrected after the round was recorded changes which saves are left out of the other stages, so the stored
     # counts are then set aside (the "now" branch below) until the round is recorded again.
+    # A round that stored counts but not the saves they covered (recorded by a version that kept only the
+    # counts) has nothing to compare, so its counts are set aside too: a run file added or removed since would
+    # otherwise leave a stale count under an "end of round" label. Recording the round again stores the lists.
     same_saves = (last.get("phone_ids_end") == sorted(phone) and last.get("rec_ids_end") == sorted(rec))
+    n = last["round"]
+    when, label = f"at the end of round {n}", f"(end of round {n})"
     if whole(last.get("phone_ranked_end")) and whole(last.get("rec_ranked_end")) and same_saves:
         # Recorded with the round: every qualified-targets number below is as of that round's end.
         phone_ranked, rec_ranked = last["phone_ranked_end"], last["rec_ranked_end"]
-        when, label = f"at the end of round {last['round']}", f"(end of round {last['round']})"
+        phone_when, phone_label = when, label
     else:
         # A round recorded before these counts were kept, or one whose phone or recommendation run files changed
-        # since: the phone saves on the ranked list today are all there is to take off, and the label says "now".
-        # Recording the round again, or the next round, makes it one moment.
+        # since: the phone saves on the ranked list today are all there is to take off. Each number then says
+        # which moment it is from: the phone counts are today's, and the known-funnel total is the round's count
+        # less those, which the label spells out (it is neither the round's end nor today). With no such saves
+        # nothing is taken off and the total is simply the round's. Recording the round again, or the next
+        # round, makes it one moment.
         phone_ranked = len(phone & ranked_ids(P)) if phone else 0
         rec_ranked = len(rec & ranked_ids(P)) if rec else 0
-        when, label = "now", "(now)"
+        phone_when, phone_label = "now", "(now)"
+        if phone:
+            when = f"at the end of round {n}, less the phone and recommendation saves ranked now"
+            label = f"(end of round {n}, less the saves ranked now)"
     return {"processed": sum(per.get(r["round"], {}).get("processed", 0) for r in rs),
             "decided": sum(per.get(r["round"], {}).get("decided", 0) for r in rs),
             "pdfs": sum(r.get("pdfs_new", 0) for r in rs) - len(phone),
             "ranked": rs[-1]["ranked_end"] - phone_ranked, "round": rs[-1]["round"],
             "phone_pdfs": len(phone), "phone_ranked": phone_ranked, "phone_ids": sorted(phone),
             "rec_pdfs": len(rec), "rec_ranked": rec_ranked,  # rec: the recommendation-save share of phone
-            "ranked_when": when, "ranked_label": label}
+            "ranked_when": when, "ranked_label": label, "phone_when": phone_when, "phone_label": phone_label}
 
 
 def funnel_svg(P, path):
@@ -517,7 +528,7 @@ def funnel_svg(P, path):
         kind = ("phone-triage" if not t["rec_pdfs"] else "recommendation" if t["rec_pdfs"] == t["phone_pdfs"]
                 else "phone-triage and recommendation")
         s.append(f'<text x="16" y="{H - 14}" font-size="12" fill="#52514E">Leaves out {t["phone_pdfs"]} {kind} '
-                 f'saves ({t["phone_ranked"]} qualified targets {t["ranked_when"]}): the listings behind them are '
+                 f'saves ({t["phone_ranked"]} qualified targets {t["phone_when"]}): the listings behind them are '
                  f'unknown.</text>')
     s.append("</svg>")
     path.write_text("\n".join(s), encoding="utf-8")

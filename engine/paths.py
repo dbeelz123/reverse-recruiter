@@ -225,14 +225,17 @@ def spec_rules(spec, path, section):
     for i, r in enumerate(entries):
         if not isinstance(r, dict):
             raise DataFileError(f"Malformed {path}: {section}[{i}] is not an object ({str(r)[:60]!r}).")
-        if not (isinstance(r.get("value"), str) and r["value"].strip()):
-            raise DataFileError(f"Malformed {path}: {section}[{i}] needs a 'value': the rule in words (or, in the "
-                                f"blocklist, the company's name).")
         if not (isinstance(r.get("status"), str) and r["status"] in known):
             raise DataFileError(f"Malformed {path}: {section}[{i}] ({str(r.get('value', '?'))[:60]!r}) has the status "
                                 f"{r.get('status')!r}. Use one of: {', '.join(sorted(known))} (a rule counts in "
                                 f"screening only when it is \"confirmed\"). To use a status of your own, add it to "
                                 f"status_legend in the same file.")
+    # A confirmed rule is screened and printed by its text, so it needs one. A rule that is not confirmed is never
+    # screened: one kept only as a note (rejected, retired) may lack its text without stopping anything.
+    for i, r in enumerate(entries):
+        if r["status"] == "confirmed" and not (isinstance(r.get("value"), str) and r["value"].strip()):
+            raise DataFileError(f"Malformed {path}: {section}[{i}] is confirmed but has no 'value': the rule in "
+                                f"words (or, in the blocklist, the company's name).")
     return entries
 
 

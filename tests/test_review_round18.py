@@ -74,7 +74,7 @@ class QualifiedTargetsMoment(SampleCase):
                 r.pop("rec_ranked_end", None)
         edit_json(self.data / "6-system/metrics.json", drop)
         t = metrics.totals(self.P())
-        self.assertEqual((t["ranked_when"], t["phone_ranked"]), ("now", 1))
+        self.assertEqual((t["phone_when"], t["phone_ranked"]), ("now", 1))
         self.assertIn("(now)", self.ok("metrics.py", "--data", self.data))
 
 

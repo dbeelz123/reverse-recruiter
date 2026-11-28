@@ -158,14 +158,14 @@ LinkedIn's similar-job suggestions printed with your saved jobs. Listed for disc
 
 | Role | Company | Location | Connections | Find | Appeared on |
 |---|---|---|---|---|---|
-| Product Manager, Carrier Network | Harborline Logistics | United States (Remote) | 1 connection works here | [Find](https://www.linkedin.com/jobs/search/?keywords=Product%20Manager%2C%20Carrier%20Network%20Harborline%20Logistics) | [Harborline Logistics](https://example.com/jobs/9100000001) |
+| Product Manager, Carrier Network | Harborline Logistics | United States (Remote) | 1 connection works here | [Find](https://www.linkedin.com/jobs/search/?keywords=%22Product%20Manager%2C%20Carrier%20Network%22%20%22Harborline%20Logistics%22&location=United%20States&geoId=103644278) | [Harborline Logistics](https://example.com/jobs/9100000001) |
 
 ### Most frequently suggested
 
 | Role | Company | Location | Pay | Find | Appeared on |
 |---|---|---|---|---|---|
-| Senior Product Manager, Tracking API | Ferrous Freight Tech | United States (Remote) |  | [Find](https://www.linkedin.com/jobs/search/?keywords=Senior%20Product%20Manager%2C%20Tracking%20API%20Ferrous%20Freight%20Tech) | [Cobalt Route](https://example.com/jobs/9100000002), [Harborline Logistics](https://example.com/jobs/9100000001) |
-| Product Manager, Carrier Network | Harborline Logistics | United States (Remote) |  | [Find](https://www.linkedin.com/jobs/search/?keywords=Product%20Manager%2C%20Carrier%20Network%20Harborline%20Logistics) | [Harborline Logistics](https://example.com/jobs/9100000001) |
+| Senior Product Manager, Tracking API | Ferrous Freight Tech | United States (Remote) |  | [Find](https://www.linkedin.com/jobs/search/?keywords=%22Senior%20Product%20Manager%2C%20Tracking%20API%22%20%22Ferrous%20Freight%20Tech%22&location=United%20States&geoId=103644278) | [Cobalt Route](https://example.com/jobs/9100000002), [Harborline Logistics](https://example.com/jobs/9100000001) |
+| Product Manager, Carrier Network | Harborline Logistics | United States (Remote) |  | [Find](https://www.linkedin.com/jobs/search/?keywords=%22Product%20Manager%2C%20Carrier%20Network%22%20%22Harborline%20Logistics%22&location=United%20States&geoId=103644278) | [Harborline Logistics](https://example.com/jobs/9100000001) |
 
 ## Skills gap (running tally)
 

@@ -169,12 +169,15 @@ def parse_tracker(text):
 
 def same_company(a, b):
     """True when two names are one employer for the tracker: the same company key, or one key's words found in
-    order as whole words in the other's ("Acme" and "Acme Robotics", as the saved-jobs list often shortens a name).
+    order as whole words in the other's ("Acme" and "Acme Robotics", as the saved-jobs list often shortens a name),
+    or the two keys equal once their spaces are taken out ("T-Mobile" and "TMobile").
     Whole words, never letters inside a word: the key drops legal words, so "ION Group" is "ion", which as plain
     text sits inside "union pacific" and marked that company's job open or closed."""
     x, y = match_key(a).split(), match_key(b).split()
     if not x or not y:
         return False
+    if "".join(x) == "".join(y):  # the same name written apart or together: "U.S. Bank" and "US Bank"
+        return True
     short, long_ = (x, y) if len(x) <= len(y) else (y, x)
     return any(long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1))
 
