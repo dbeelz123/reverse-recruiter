@@ -26,6 +26,58 @@ import sys
 from paths import Paths, is_score, latest_reviews, write_json, read_json
 
 
+def sittings(iv):
+    """Every sitting one interview round records, as (date, debrief): the round as it stands, and each earlier
+    sitting of a round held again (interviews.py schedule --reopen)."""
+    earlier = iv.get("earlier") if isinstance(iv.get("earlier"), list) else []
+    return [(s.get("date"), s.get("debrief")) for s in [iv] + [e for e in earlier if isinstance(e, dict)]]
+
+
+def keeps(new, old):
+    """True when the debrief `new` loses nothing the debrief `old` says: every list item of `old` is in it, and
+    every other answer `old` gives has an answer (a later debrief adds to the lists and replaces the rest)."""
+    if not old or new == old:
+        return True
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return False
+    for k, v in old.items():
+        n = new.get(k)
+        if isinstance(v, list):
+            if not (isinstance(n, list) and all(x in n for x in v)):
+                return False
+        elif v and not n:
+            return False
+    return True
+
+
+def same_sitting(kept, mine):
+    """True when two (date, debrief) pairs, one kept in the tombstone and one on the record, are clearly one
+    sitting and the record's is the same or a newer state of it: the same date, as non-empty text, with a debrief
+    that loses nothing the kept one says; or the same debrief, when it says anything. Two sittings with no date
+    and different debriefs, or with dates of some other shape, are not: when in doubt they count as two."""
+    same_day = isinstance(kept[0], str) and bool(kept[0].strip()) and kept[0] == mine[0]
+    return (same_day and keeps(mine[1], kept[1])) or (isinstance(kept[1], dict) and any(kept[1].values())
+                                                       and kept[1] == mine[1])
+
+
+def merged_rounds(kept, mine):
+    """The interview rounds a tombstone holds after a further removal: the ones kept from the earlier removal,
+    then the ones on the record removed now. A job saved again starts a new record, without the rounds the
+    tombstone holds, so the kept ones stay. A kept round goes only when the record clearly holds it too, in the
+    same or a newer state (a thank-you marked sent since, a date corrected), so that its debrief is not counted
+    twice: an identical entry, or a round with the same number in which every sitting of the kept one is found
+    again. Anything else is kept beside the record's rounds, since a debrief shown twice can be seen and put
+    right, and one dropped cannot."""
+    def held_again(k):
+        if k in mine:
+            return True
+        if not isinstance(k, dict):
+            return False
+        return any(isinstance(m, dict) and str(m.get("round")) == str(k.get("round"))
+                   and all(any(same_sitting(s, t) for t in sittings(m)) for s in sittings(k)) for m in mine)
+    return [k for k in (kept if isinstance(kept, list) else []) if not held_again(k)] + mine
+
+
 def main():
     ap = argparse.ArgumentParser()
     root = Path(__file__).resolve().parent.parent
@@ -125,28 +177,26 @@ def main():
                 tomb["interviews"] = interviews
             tombs.append(tomb)
             write_json(tomb_p, tombs)
-        elif (not args.no_tombstone and rec and (prior.get("reason") != args.reason or prior.get("removed") != today)):
+        elif not args.no_tombstone and rec:
             # Removed before, saved again and now removed again: the tombstone takes this removal's date, reason
             # and application history (one tombstone per job, so nothing counts it twice), and keeps the earlier
-            # removal in "earlier". A rerun of an interrupted removal (same day, same reason) changes nothing.
-            prior.setdefault("earlier", []).append({"removed": prior.get("removed"), "reason": prior.get("reason")})
-            prior.update(removed=today, reason=args.reason)
+            # removal in "earlier". On the same day with the same reason it may be a rerun of an interrupted
+            # removal, so no earlier removal is listed; what the record holds is still merged in, and a rerun
+            # with the same record changes nothing.
+            before = json.dumps(prior, sort_keys=True)
+            if prior.get("reason") != args.reason or prior.get("removed") != today:
+                prior.setdefault("earlier", []).append({"removed": prior.get("removed"),
+                                                        "reason": prior.get("reason")})
+                prior.update(removed=today, reason=args.reason)
             if company:
                 prior.update(company=company, title=title)
             if pipeline:
                 prior["pipeline"] = pipeline
             if interviews:
-                # Rounds kept from an earlier removal stay (a re-saved job starts a new record, without the
-                # rounds the tombstone holds). A round this record also holds, by round number and date, is the
-                # same sitting in its newer state (a thank-you marked sent since, say): the record's version
-                # replaces the kept one, so its debrief is never counted twice.
-                kept = prior.get("interviews") if isinstance(prior.get("interviews"), list) else []
-                sitting = lambda iv: (str(iv.get("round")), iv.get("date")) if isinstance(iv, dict) else None
-                mine = {sitting(iv) for iv in interviews} - {None}
-                prior["interviews"] = [iv for iv in kept if sitting(iv) not in mine and iv not in interviews] \
-                    + interviews
-            write_json(tomb_p, tombs)
-            done.append("tombstone updated (removed before)")
+                prior["interviews"] = merged_rounds(prior.get("interviews"), interviews)
+            if json.dumps(prior, sort_keys=True) != before:
+                write_json(tomb_p, tombs)
+                done.append("tombstone updated (removed before)")
         if not rec and prior is not None and jid not in owned and jid not in reviews:
             print(f"{jid}: already removed ({prior.get('removed')}: {prior.get('reason')})")
             continue

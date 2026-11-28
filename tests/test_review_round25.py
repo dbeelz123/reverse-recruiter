@@ -532,7 +532,12 @@ class SentAcrossSittings(SampleCase):
                        lambda iv: iv.update(earlier=[5, {"thank_you": "sent to Dana"}]),
                        lambda iv: iv.update(thank_you="sent to Dana")):
             with self.subTest():
-                edit_json(record, lambda j: change(j["interviews"][0]))
+                def shape(j):
+                    iv = j["interviews"][0]
+                    if isinstance(iv.get("thank_you"), dict):  # each shape is tried with the note still owed:
+                        iv["thank_you"]["sent"] = None          # a second `sent` for a marked note is refused
+                    change(iv)
+                edit_json(record, shape)
                 for args in (("due",), ("lessons",), ("sent", JOB, "--round", "1")):
                     code, out = run("interviews.py", "--data", self.data, *args)
                     self.assertNotIn("Traceback", out)

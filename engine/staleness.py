@@ -170,13 +170,22 @@ def parse_tracker(text):
 def same_company(a, b):
     """True when two names are one employer for the tracker: the same company key, or one key's words found in
     order as whole words in the other's ("Acme" and "Acme Robotics", as the saved-jobs list often shortens a name),
-    or the two keys equal once their spaces are taken out ("T-Mobile" and "TMobile").
+    or one key equal, once the spaces are taken out of both, to the other's first words ("T-Mobile" and "TMobile",
+    "U.S. Bank" and "US Bank"; with a shortened name as well, "US Bank" and "U.S. Bank, N.A.", "Wal-Mart" and
+    "Walmart Global Tech").
     Whole words, never letters inside a word: the key drops legal words, so "ION Group" is "ion", which as plain
-    text sits inside "union pacific" and marked that company's job open or closed."""
+    text sits inside "union pacific" and marked that company's job open or closed.
+    A name written apart or together is matched from the start of the other name only, where a shortened name
+    keeps its words: anywhere in the name, "Globe Wide Technologies" (its key is "globe wide") would be "Acme
+    Globewide" too."""
     x, y = match_key(a).split(), match_key(b).split()
     if not x or not y:
         return False
-    if "".join(x) == "".join(y):  # the same name written apart or together: "U.S. Bank" and "US Bank"
+
+    def starts(whole, words):  # `whole`, without spaces, is the first one or more of `words`, without spaces
+        name = "".join(whole)
+        return any("".join(words[:j]) == name for j in range(1, len(words) + 1))
+    if starts(x, y) or starts(y, x):
         return True
     short, long_ = (x, y) if len(x) <= len(y) else (y, x)
     return any(long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1))

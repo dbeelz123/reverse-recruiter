@@ -184,13 +184,18 @@ def to_date(s):
 def blocklist(spec, path):
     """spec.json's company_blocklist entries, each checked to be an object with a text 'value' (the company name).
     A malformed entry stops the command and names it, rather than being skipped: a silently dropped entry would
-    let that company's jobs back in."""
+    let that company's jobs back in.
+    The name is needed whatever the entry's status, unlike the text of a rule in the other sections (spec_rules):
+    triage and the report's lead list match blocklist entries of every status, proposed ones included, so an entry
+    skipped for having no name could let a company the user meant to block through without a word."""
     entries = spec.get("company_blocklist", [])
     if not isinstance(entries, list):
         raise DataFileError(f"Malformed {path}: company_blocklist must be a list.")
     for i, b in enumerate(entries):
         if not (isinstance(b, dict) and isinstance(b.get("value"), str) and b["value"].strip()):
-            raise DataFileError(f"Malformed {path}: company_blocklist[{i}] needs a 'value' with the company name.")
+            raise DataFileError(f"Malformed {path}: company_blocklist[{i}] needs a 'value' with the company name, "
+                                f"whatever its status (triage and the report's lead list match blocklist entries "
+                                f"of every status). Add the name, or delete the entry.")
         al = b.get("aliases")
         if al is not None and not (isinstance(al, list) and all(isinstance(a, str) and a.strip() for a in al)):
             # A plain string would be read one character at a time, so "A" would block every "A ..." company.
@@ -232,10 +237,11 @@ def spec_rules(spec, path, section):
                                 f"status_legend in the same file.")
     # A confirmed rule is screened and printed by its text, so it needs one. A rule that is not confirmed is never
     # screened: one kept only as a note (rejected, retired) may lack its text without stopping anything.
+    # (A blocklist entry is the exception: blocklist() requires its company name whatever the status.)
     for i, r in enumerate(entries):
         if r["status"] == "confirmed" and not (isinstance(r.get("value"), str) and r["value"].strip()):
             raise DataFileError(f"Malformed {path}: {section}[{i}] is confirmed but has no 'value': the rule in "
-                                f"words (or, in the blocklist, the company's name).")
+                                f"words.")
     return entries
 
 
