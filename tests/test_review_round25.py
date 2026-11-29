@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ENGINE, REPO, SampleCase, run
+from helpers import ENGINE, REPO, SampleCase, remote_refs, run
 
 AT = chr(64)  # addresses are built at run time, so this file passes the repo's own privacy scan
 ADDRESS_TERM = f"casey.t{AT}users.noreply.example.org"
@@ -136,8 +136,7 @@ class Hooks(SampleCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def refs(self, remote=None):
-        return sorted(subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=remote or self.remote,
-                                     capture_output=True, text=True).stdout.split())
+        return remote_refs(remote or self.remote)
 
     def blocked(self, result, mention):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

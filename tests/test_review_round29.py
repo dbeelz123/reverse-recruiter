@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import ENGINE, REPO, SampleCase
+from helpers import ENGINE, REPO, SampleCase, remote_ref
 
 AT = chr(64)  # addresses are built at run time, so this file passes the repo's own privacy scan
 TERMS = "Jordan Avery\nQuillfeather\n"
@@ -86,7 +86,7 @@ class RemoteAhead(SampleCase):
         self.assertIn("git fetch", out)
         self.assertNotIn("whole history", out)
         self.assertNotIn("commit(s) checked", out)  # stopped before any scan
-        self.assertEqual(self.head("refs/heads/main", cwd=self.remote), theirs)
+        self.assertEqual(remote_ref(self.remote, "refs/heads/main"), theirs)
         # After the fetch the remote's commit is here, and git itself, not the hook, refuses the push that would
         # drop the other machine's commit (it doesn't even hand that ref to the hook).
         self.assertEqual(self.git("fetch", "-q", "origin").returncode, 0)
@@ -109,19 +109,19 @@ class RemoteAhead(SampleCase):
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("git fetch origin refs/heads/main", r.stdout + r.stderr)
         self.assertNotIn("whole history", r.stdout + r.stderr)
-        self.assertEqual(self.head("refs/heads/main", cwd=self.remote), theirs)
+        self.assertEqual(remote_ref(self.remote, "refs/heads/main"), theirs)
         self.git("fetch", "-q", "origin")
         r = self.git("push", "--force", "origin", "main")  # now everything the push adds is known, and checked
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("private term", r.stdout + r.stderr)
-        self.assertEqual(self.head("refs/heads/main", cwd=self.remote), theirs)
+        self.assertEqual(remote_ref(self.remote, "refs/heads/main"), theirs)
         # A clean forced push in the same state goes through, with only its own commit checked.
         self.git("reset", "-q", "--hard", "HEAD~1")
         self.commit_file()
         r = self.git("push", "--force", "origin", "main")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("1 commit(s) checked", r.stdout + r.stderr)
-        self.assertEqual(self.head("refs/heads/main", cwd=self.remote), self.head())
+        self.assertEqual(remote_ref(self.remote, "refs/heads/main"), self.head())
 
     def test_the_fetch_advice_names_the_remote_and_the_ref(self):
         self.move_the_remote_on()
@@ -144,7 +144,7 @@ class RemoteAhead(SampleCase):
         r = self.git("push", "--force", "origin", "main")  # the advice worked: one commit checked, and pushed
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("1 commit(s) checked", r.stdout + r.stderr)
-        self.assertNotEqual(self.head("refs/heads/main", cwd=self.remote), theirs)
+        self.assertNotEqual(remote_ref(self.remote, "refs/heads/main"), theirs)
 
     def test_an_address_git_would_rewrite_again_gets_no_fetch_command(self):
         """Pushed to the real place through pushInsteadOf, while another rule rewrites that address for a fetch:
@@ -209,8 +209,9 @@ class RemoteAhead(SampleCase):
         """In a partial clone git fetches a missing object by itself when asked whether it is there: the hook
         would have brought the remote's commit in quietly instead of stopping."""
         theirs = self.move_the_remote_on()
-        for cwd, cmd in ((self.remote, ["config", "uploadpack.allowFilter", "true"]),
-                         (self.remote, ["config", "uploadpack.allowAnySHA1InWant", "true"]),
+        bare = ["--git-dir", str(self.remote)]  # named outright: git may be set not to trust a bare one found by folder
+        for cwd, cmd in ((self.tmp, bare + ["config", "uploadpack.allowFilter", "true"]),
+                         (self.tmp, bare + ["config", "uploadpack.allowAnySHA1InWant", "true"]),
                          (self.repo, ["config", "remote.origin.promisor", "true"]),
                          (self.repo, ["config", "remote.origin.partialclonefilter", "blob:none"]),
                          (self.repo, ["config", "extensions.partialClone", "origin"])):
@@ -233,14 +234,14 @@ class RemoteAhead(SampleCase):
                     ["checkout", "-q", "-B", "side", "origin/side"],
                     ["commit", "-q", "--allow-empty", "-m", "from another machine"], ["push", "-q", "origin", "side"]):
             self.assertEqual(self.git(*cmd, cwd=other).returncode, 0, cmd)
-        before = self.head("refs/heads/main", cwd=self.remote)
+        before = remote_ref(self.remote, "refs/heads/main")
         self.commit_file()
         r = self.git("push", "--force", "origin", "main", "side")
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("git fetch origin refs/heads/side", r.stdout + r.stderr)
         self.assertIn("whole push to this address was stopped before this ref's commits were checked",
                       r.stdout + r.stderr)
-        self.assertEqual(self.head("refs/heads/main", cwd=self.remote), before)
+        self.assertEqual(remote_ref(self.remote, "refs/heads/main"), before)
 
     def test_a_remote_ref_at_an_object_that_is_here_but_is_not_a_commit_is_not_the_moved_on_case(self):
         tree = self.head("HEAD^{tree}")

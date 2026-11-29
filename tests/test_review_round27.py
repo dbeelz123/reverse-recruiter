@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import ENGINE, REPO, SampleCase
+from helpers import ENGINE, REPO, SampleCase, remote_refs
 
 AT = chr(64)  # addresses are built at run time, so this file passes the repo's own privacy scan
 TERMS = "Jordan Avery\nQuillfeather\n"
@@ -53,8 +53,7 @@ class WhatTheRemoteHolds(SampleCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def refs(self, remote):
-        return sorted(subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=remote,
-                                     capture_output=True, text=True).stdout.split())
+        return remote_refs(remote)
 
     def passed(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

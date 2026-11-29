@@ -25,6 +25,32 @@ def run(script, *args, cwd=REPO):
     return r.returncode, r.stdout + r.stderr
 
 
+def bare_git(remote, *args):
+    """Run git on a bare repository (a test's throwaway remote), named outright with --git-dir. Run from inside its
+    folder instead, git refuses when it is set not to trust a bare repository it finds by folder
+    (safe.bareRepository=explicit, which some editor and agent terminals set): every read then came back empty, so
+    "the push arrived" failed and "nothing arrived" passed without having looked."""
+    return subprocess.run(["git", "--git-dir", str(remote), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+def remote_ref(remote, ref):
+    """The commit a bare repository holds for `ref`, or "" when it has no such ref. A read that fails for any other
+    reason is an error, never an empty answer."""
+    r = bare_git(remote, "rev-parse", "--verify", "--quiet", f"{ref}^{{object}}")
+    if r.returncode not in (0, 1):  # 1: no such ref, said quietly; anything else: git could not read the repository
+        raise AssertionError(f"could not read {remote} (git rev-parse exit {r.returncode}): {r.stdout}{r.stderr}")
+    return r.stdout.strip()
+
+
+def remote_refs(remote):
+    """Every ref a bare repository holds, sorted. A read that fails is an error, never an empty list."""
+    r = bare_git(remote, "for-each-ref", "--format=%(refname)")
+    if r.returncode != 0:
+        raise AssertionError(f"could not read {remote} (git for-each-ref exit {r.returncode}): {r.stdout}{r.stderr}")
+    return sorted(r.stdout.split())
+
+
 class SampleCase(unittest.TestCase):
     """Each test gets its own copy of sample-data in a temporary folder (self.data) and a scratch folder (self.tmp)."""
 

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ENGINE, REPO, SampleCase, run
+from helpers import ENGINE, REPO, SampleCase, remote_refs, run
 
 AT = chr(64)  # addresses are built at run time, so this file passes the repo's own privacy scan
 TERMS = "Jordan Avery\nQuillfeather\n"
@@ -137,8 +137,7 @@ class Hooks(SampleCase):
         return self.git("push", "-q", "origin", *(refs or ("main",)))
 
     def remote_refs(self):
-        return subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=self.remote, capture_output=True,
-                              text=True).stdout.split()
+        return remote_refs(self.remote)
 
     def blocked(self, result, mention):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

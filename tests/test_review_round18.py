@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import ENGINE, REPO, SampleCase, run
+from helpers import ENGINE, REPO, SampleCase, remote_ref, run
 
 TERMS = "Jordan Avery\nPinewick\n"
 AT = chr(64)  # addresses are built at run time, so this file passes the repo's own privacy scan
@@ -198,7 +198,7 @@ class Hooks(SampleCase):
         return self.git("push", "-q", "origin", "main")
 
     def pushed(self):
-        return subprocess.run(["git", "rev-parse", "main"], cwd=self.remote, capture_output=True, text=True).stdout.strip()
+        return remote_ref(self.remote, "refs/heads/main")
 
     def head(self):
         return self.git("rev-parse", "HEAD").stdout.strip()
