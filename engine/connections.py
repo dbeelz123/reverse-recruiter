@@ -96,12 +96,15 @@ def people_at(job, recs, people):
 
 def teaser_hints(job):
     """The lines of the posting's "People you can reach out to" teaser that point to a 1st-degree connection:
-    "<first name> and others in your network", or a person marked "• 1st". Alumni lines and 2nd/3rd-degree people
-    don't count. A hint is not a named connection (the teaser gives a first name at most), so it never scores; it
-    only keeps a job from being removed without the user's word (remove_job.py)."""
+    "<first name> and others in your network", or a person marked "• 1st". Alumni lines ("School alumni from ... and
+    others in your network", "Company alumni from ..."), a bare "People in your network" and 2nd/3rd-degree people
+    don't count: a 1st-degree connection always shows by name (the user, 2026-11-29). A hint is not a named
+    connection (the teaser gives a first name at most), so it never scores; it only keeps a job from being removed
+    without the user's word (remove_job.py)."""
     teaser = job.get("network_teaser")
     return [t.strip() for t in (teaser if isinstance(teaser, list) else [])
-            if isinstance(t, str) and re.search(r"\bin your network\b|•\s*1st\b", t, re.I)]
+            if isinstance(t, str) and re.search(r"\bin your network\b|•\s*1st\b", t, re.I)
+            and not re.match(r"\s*(school|company) alumni\b|\s*people in your network\s*$", t, re.I)]
 
 
 def network_points(spec, review_bonus, job, recs, people):

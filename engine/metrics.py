@@ -80,6 +80,22 @@ def untracked_saves(P):
     return out
 
 
+def sweep_rounds(P):
+    """{round: the user's estimate of the listings gone through, or None} for rounds that a run file marks as a
+    backlog sweep ("sweep": true; decided 2026-11-29: a sweep is a kind of round, not a triage type of its own, so
+    it is counted like the saves it is made of). The estimate ("listings_estimate") is text, shown as the user's
+    estimate and never counted."""
+    out = {}
+    for f in sorted(P.search_runs.glob("*.json")):
+        d = read_run(f)
+        rnd = d.get("round")
+        if d.get("sweep") is True and isinstance(rnd, int) and not isinstance(rnd, bool):
+            est = d.get("listings_estimate")
+            est = est.strip() if isinstance(est, str) and est.strip() else None
+            out[rnd] = out.get(rnd) or est
+    return out
+
+
 def untracked_label(phone, rec):
     """'phone triage', 'recommendation saves' or both, for a count of such saves of which `rec` are recommendations."""
     return ", ".join(UNTRACKED[k] for k, n in (("phone", phone - rec), ("recommendations", rec)) if n)
@@ -397,7 +413,7 @@ def record(P, rnd):
 
 def table(P):
     """Markdown funnel table: per round and cumulative."""
-    m, per = load(P), funnel_from_runs(P)
+    m, per, sweeps = load(P), funnel_from_runs(P), sweep_rounds(P)
     rows = []
     cum = {"processed": 0, "decided": 0, "pdfs": 0}
     out = [f"| Round | {LABELS[0]} (search cards + direct saves) | {LABELS[1]} (keep / maybe / DQ) "
@@ -419,7 +435,8 @@ def table(P):
             proc = f"{proc} + unknown ({lab})" if f["processed"] else f"unknown ({lab})"
             dec = f"{dec} + unknown ({lab})" if f["decided"] else f"unknown ({lab})"
             split = f"{split} (incl. {untracked_split(f['phone'], f.get('rec', 0))})"
-        out.append(f"| {r['round']} | {proc} | {dec} | {r.get('pdfs_new', 0)}{split} "
+        label = f"{r['round']} (backlog sweep)" if r["round"] in sweeps else r["round"]
+        out.append(f"| {label} | {proc} | {dec} | {r.get('pdfs_new', 0)}{split} "
                    f"| {approx}{r['ranked_end']} |")
         rows.append(r)
     if rows:
@@ -458,6 +475,12 @@ def table(P):
                        f"LinkedIn's match signal alone; how many recommendations were seen behind them is unknown. They "
                        f"are left out of the known funnel and the per-100 numbers; {t['rec_ranked']} of them {phone_be} "
                        f"qualified targets {t['phone_when']}.")
+    for n in sorted(x for x in sweeps if any(r["round"] == x for r in rows)):
+        out.append("")
+        est = (f" Your own estimate of the listings gone through is {sweeps[n]}: an estimate, not a count, so it is "
+               f"in none of the numbers above.") if sweeps[n] else ""
+        out.append(f"Round {n} was a backlog sweep: a fast, wide save to clear LinkedIn's backlog, finished with the "
+                   f"cleanup searches.{est}")
     return "\n".join(out)
 
 

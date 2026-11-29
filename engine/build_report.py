@@ -301,10 +301,10 @@ def main():
     for j in reviewed + held:
         if j["review"]["tier"] == "?":
             todo.append(f"Re-save **{j['company']} - {j['title']}** with 'See more' expanded (description was collapsed).")
-        if (any("in your network" in t for t in j.get("network_teaser", [])) and not j.get("people_file")
+        if (connections.teaser_hints(j) and not j.get("people_file")
                 and not j["review"].get("network")):
             todo.append(f"Save a `_people` file for **{j['company']} - {j['title']}**: the page shows "
-                        f"'{j['network_teaser'][0]}' but the connection list wasn't captured.")
+                        f"'{connections.teaser_hints(j)[0]}' but the connection list wasn't captured.")
     unclassified = sorted({x["name"] for j in reviewed + held for x in j["review"].get("network", [])
                            if x["level"] == "unclassified"})
     if unclassified:

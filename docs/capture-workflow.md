@@ -118,7 +118,7 @@ Start on the **job page** (the full-page job description). Usually you'll follow
 1. Expand the descriptions with Find: the first "…more" is **About the job**, the second is **About the company**. If About the company is short, it has no "…more"; skip to step 3. Some pages have one or two more; expand them if you like, but the job and company text is what matters.
 2. Check that the description doesn't end in "…more".
 3. [Save the page as a PDF](#save-the-page-as-a-pdf) into **`1-inbox/job-pdfs/`**, keeping LinkedIn's default name.
-4. If the file name already exists (the same title at the same company), don't replace it. Add **`_possdup`** to the new one's name (`_possibleduplicate` also works). The agent checks whether it's the same job or a repost.
+4. If the file name already exists (the same title at the same company), don't replace it. Add **`_possdup`** to the new one's name (`_possibleduplicate`, `_dup` and `_rec` also work, each with or without a number: `_dup2`, `_rec3`; the number only keeps names apart). The agent compares every file that shares the name, the original included, by job ID: the same job saved twice, or different jobs (a repost or a location twin) to judge. `_rec` can also simply mark a save from LinkedIn's recommendations; on its own it says nothing.
 
 ### 4b. Capture your connections there ("People you can reach out to")
 

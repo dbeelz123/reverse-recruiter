@@ -354,24 +354,26 @@ def main():
     print("\n".join(summary) if summary else "Nothing new to process.")
 
 
-DUP_SUFFIXES = ("_possibleduplicate", "_possdup")  # the long name, or a short form for quick saves
+DUP_SUFFIXES = ("_possibleduplicate", "_possdup", "_dup", "_rec")  # each may carry a number: _dup2, _rec3
+# The user adds one of these when the save dialog says the file exists, so one save doesn't overwrite another
+# (decided 2026-11-29, after the first recommendation-driven backlog sweep). The number only keeps names apart; it
+# carries no order. "_rec" also marks a save from LinkedIn's recommendations, so a lone "_rec" file is normal.
+DUP_NAME = re.compile(r"^(?P<base>.+?)(?P<suffix>" + "|".join(DUP_SUFFIXES) + r")\d*\.pdf$", re.I)
 
 
 def dup_original(name):
-    """'<name>_possibleduplicate.pdf' or '<name>_possdup.pdf' -> '<name>.pdf' (keeping any folder prefix);
-    None for any other file."""
-    for s in DUP_SUFFIXES:
-        if name.lower().endswith(s + ".pdf"):
-            return name[:-len(s + ".pdf")] + ".pdf"
-    return None
+    """'<name>_dup2.pdf', '<name>_rec.pdf', '<name>_possdup.pdf', '<name>_possibleduplicate1.pdf' (any case) ->
+    '<name>.pdf', keeping any folder prefix; None for any other file."""
+    m = DUP_NAME.match(name)
+    return m["base"] + ".pdf" if m else None
 
 
 def repost_check(P, new_ids, dup_files):
     """Flag new jobs that may be a duplicate save or a repost of a job already seen.
 
-    The user names a PDF '<LinkedIn default name>_possibleduplicate.pdf' (or the short '_possdup.pdf') when the save
-    dialog says the file exists.
-    Same job ID as the original file -> a duplicate save. Different job ID, same company with the same title or a
+    The user names a PDF '<LinkedIn default name>' plus a suffix (DUP_SUFFIXES, with or without a number) when the
+    save dialog says the file exists. Files that share a base name, the original included, are compared by job ID:
+    the same job ID twice -> a duplicate save; different job IDs -> flagged, and the repost check below judges them. Different job ID, same company with the same title or a
     near-identical description -> a possible repost, checked against current jobs and removed.json tombstones.
     Each new job with a match gets rec['possible_repost_of'] for the judgment step; nothing is deleted here.
     """
@@ -385,16 +387,30 @@ def repost_check(P, new_ids, dup_files):
     jobs = {f.stem: read_json(f) for f in P.jobs.glob("*.json")}
     tombs = tombstones(P.removed)
     out = []
-    for f in dup_files:  # name-collision saves
-        orig = dup_original(f)
-        dup_id = next((i for i, r in jobs.items() if f in source_files(r, P.jobs / f"{i}.json")), None)
-        orig_id = next((i for i, r in jobs.items() if orig in source_files(r, P.jobs / f"{i}.json")), None)
-        if dup_id and dup_id == orig_id:
-            out.append(f"DUPLICATE SAVE (same job {dup_id}): {f} repeats {orig}; the copy can be deleted (the user's file: ask)")
-        elif dup_id and orig_id:
-            out.append(f"SAME NAME, DIFFERENT JOB: {f} is job {dup_id}, {orig} is job {orig_id}; see the repost check below")
-        elif dup_id:
-            out.append(f"NAME COLLISION: {f} is job {dup_id}; no current job uses {orig} (original may have been removed)")
+    owner = lambda name: next((i for i, r in jobs.items() if name in source_files(r, P.jobs / f"{i}.json")), None)
+    groups = {}
+    for f in dup_files:  # name-collision saves, grouped by the name they share (with or without the original)
+        groups.setdefault(dup_original(f), []).append(f)
+    for orig, files in groups.items():
+        files = sorted(set(files), key=lambda n: (len(n), n.lower()))
+        orig_id = owner(orig)
+        found = ([(orig, orig_id)] if orig_id else []) + [(f, i) for f in files if (i := owner(f))]
+        if len(found) == 1 and not orig_id:
+            f, i = found[0]
+            # A lone "_rec" save is just a recommendation save; a lone duplicate marker means the original is gone.
+            if not DUP_NAME.match(f)["suffix"].lower().startswith("_rec"):
+                out.append(f"NAME COLLISION: {f} is job {i}; no current job uses {orig} (original may have been removed)")
+            continue
+        first = {}
+        for f, i in found:
+            if i in first:
+                out.append(f"DUPLICATE SAVE (same job {i}): {f} repeats {first[i]}; the copy can be deleted "
+                           f"(the user's file: ask)")
+            else:
+                first[i] = f
+        if len(first) > 1:
+            out.append("SAME NAME, DIFFERENT JOB: " + ", ".join(f"{f} is job {i}" for i, f in first.items())
+                       + "; see the repost check below")
     for jid in dict.fromkeys(new_ids):
         rec = jobs.get(jid)
         if not rec:

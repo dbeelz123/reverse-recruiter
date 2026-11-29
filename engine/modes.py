@@ -163,6 +163,7 @@ def card_stats(P):
 def rows(P):
     m = metrics.load(P)
     funnel, rules, cards = metrics.funnel_from_runs(P), rules_per_round(P), card_stats(P)
+    sweeps = metrics.sweep_rounds(P)
     out = []
     for r in metrics.done(m):
         n, c = r["round"], cards.get(r["round"], collections.Counter())
@@ -175,7 +176,11 @@ def rows(P):
             "rules_per_100": 100 * rules[n] / processed if processed else None,
             "cards": c["cards"], "already": c["already"] / c["cards"] if c["cards"] else None,
             "keep_rate": 100 * c["keep"] / c["cards"] if c["cards"] else None,
-            "firm": c["firm"], "agree": c["agree"], "predicted": c["predicted"], "hedge": c["hedge"]})
+            "firm": c["firm"], "agree": c["agree"], "predicted": c["predicted"], "hedge": c["hedge"],
+            # A backlog sweep clears the pool of known DQs, so the round after it is expected to bring fewer search
+            # results and perhaps a higher keep rate: it is marked, and its keep rate isn't compared with the rounds
+            # before it (decided 2026-11-29).
+            "sweep": n in sweeps, "after_sweep": bool(out) and out[-1]["sweep"]})
     return out
 
 
@@ -195,7 +200,7 @@ def verdict(P, rs):
     s_agree = bool(pred) and pred[0]["firm"] > 0 and pred[0]["agree"] / pred[0]["firm"] >= AGREE_MIN \
         and pred[0]["hedge"] / pred[0]["predicted"] <= HEDGE_MAX
     s_already = bool(with_runs) and (with_runs[-1]["already"] or 0) >= ALREADY_MIN
-    rates = [r["keep_rate"] for r in with_runs[-STEADY_ROUNDS:]]
+    rates = [r["keep_rate"] for r in [x for x in with_runs if not x.get("after_sweep")][-STEADY_ROUNDS:]]
     s_steady = len(rates) == STEADY_ROUNDS and min(rates) > 0 and max(rates) / min(rates) <= STEADY_RATIO
     stab = {"rules per 100 under 1 (two rounds)": s_rules, "agreement 90%+ with few hedges": s_agree,
             "70%+ already decided": s_already, "steady keep rate": s_steady}
@@ -222,7 +227,9 @@ def signals_md(P):
         lab = metrics.untracked_label(r["phone"], r.get("rec", 0))
         shown = (r["processed"] or "–") if not r["phone"] else \
             (f"{r['processed']} + unknown ({lab})" if r["processed"] else f"unknown ({lab})")
-        out.append(f"| {r['round']} | {r['mode'] or '–'} | {shown} | {r['rules']} | "
+        label = (f"{r['round']} (backlog sweep)" if r.get("sweep") else
+                 f"{r['round']} (after a sweep)" if r.get("after_sweep") else r["round"])
+        out.append(f"| {label} | {r['mode'] or '–'} | {shown} | {r['rules']} | "
                    f"{fmt(r['rules_per_100'], '.1f')} | {fmt(r['already'] and 100 * r['already'], '.0f')}"
                    f"{'%' if r['already'] is not None else ''} | {fmt(r['keep_rate'], '.0f')} | {calls} |")
     v = verdict(P, rs)
@@ -231,6 +238,14 @@ def signals_md(P):
                 f"days; {v['total']} in all{goal}).",
             f"Stability: {v['met']} of 4 (need 2): " +
             "; ".join(f"{k} {'yes' if ok else 'no'}" for k, ok in v["stability"].items()) + "."]
+    for i, r in enumerate(rs):
+        if r.get("after_sweep"):
+            out.append(f"Round {r['round']} follows the round {rs[i - 1]['round']} backlog sweep: fewer search results "
+                       f"and perhaps a higher keep rate are expected, so a thin round isn't a sign the searches are "
+                       f"off, and its keep rate is left out of the steady-keep-rate signal.")
+    if rs and rs[-1].get("sweep"):
+        out.append(f"The next round follows a backlog sweep (round {rs[-1]['round']}): expect fewer search results "
+                   f"and perhaps a higher keep rate; its keep rate will be left out of the steady-keep-rate signal.")
     m = md.get("mode")
     last = rs[-1]["date"] if rs else None
     if m == "keep-up" and to_date(last) and (dt.date.today() - to_date(last)).days > GAP_DAYS:
