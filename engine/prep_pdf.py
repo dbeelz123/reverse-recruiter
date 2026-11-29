@@ -411,9 +411,18 @@ def print_pdf(browser, page, pdf, timeout=180):
         src = tmp / "page.html"
         src.write_text(page, encoding="utf-8")
         out = tmp / "out.pdf"
-        done = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--no-first-run",
-                               f"--user-data-dir={tmp / 'profile'}", f"--print-to-pdf={out}", src.as_uri()],
-                              capture_output=True, timeout=timeout)
+        try:
+            done = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+                                   "--no-first-run", f"--user-data-dir={tmp / 'profile'}",
+                                   f"--print-to-pdf={out}", src.as_uri()], capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Nothing has been swapped in yet: the PDF that was there, if any, is as it was.
+            raise SystemExit(f"The browser did not finish {pdf.name} within {timeout} seconds, so it was stopped. "
+                             f"Close any other windows of that browser and rerun; if it happens again, try the "
+                             f"other one with --browser <path>.")
+        except OSError as e:
+            raise SystemExit(f"Could not start the browser to print {pdf.name} ({browser}: {e.strerror or e}). "
+                             f"Check the path, or pass --browser <path> to Edge or Chrome.")
         # On Windows the Edge launcher can return before the headless process writes the file: wait for it.
         for _ in range(timeout * 2):
             if out.exists() and out.stat().st_size > 0:

@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paths import TERMINAL, Paths, iso_date, read_json, write_json, tombstones  # noqa: E402
+from paths import TERMINAL, Paths, iso_date, past_date, read_json, write_json, tombstones  # noqa: E402
 
 FOLLOW_APPLIED = 7
 FOLLOW_OUTREACH = 5
@@ -499,11 +499,13 @@ def main():
                    help="debrief JSON (write it in the session scratchpad). A repeated debrief adds to the lists "
                         "(questions, lessons, who to thank) and never takes an item out: correct or remove one "
                         "by hand in the job record")
-    d.add_argument("--date", type=iso_date, default=None, help="interview date, if the round had none recorded")
+    d.add_argument("--date", type=past_date, default=None,
+                   help="the day the round was held, if none is recorded or it moved (today or earlier)")
     t = sub.add_parser("sent")
     t.add_argument("job")
     t.add_argument("--round", required=True)
-    t.add_argument("--date", type=iso_date, default=None, help="the day the note was sent (default: today)")
+    t.add_argument("--date", type=past_date, default=None,
+                   help="the day the note was sent (default: today; never a day still to come)")
     fix = t.add_mutually_exclusive_group()
     fix.add_argument("--correct", action="store_true",
                      help="replace the sent date already recorded for the round's latest sitting, or the one "
