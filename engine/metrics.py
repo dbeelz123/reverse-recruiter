@@ -43,7 +43,8 @@ import argparse
 import datetime as dt
 import json
 
-from paths import DataFileError, Paths, latest_reviews, read_json, read_run, round_number, write_json, tombstones
+from paths import (DataFileError, Paths, latest_reviews, read_json, read_run, round_number, source_files, write_json,
+                   tombstones)
 from triaged import key
 
 # Display names for the four stages (decided 2026-11-18; also used on the LinkedIn project images).
@@ -589,7 +590,7 @@ def file_events(P, rnd, new_ids):
         jf = P.jobs / f"{jid}.json"
         if not jf.exists():
             continue
-        for rel in read_json(jf).get("source_files", []):
+        for rel in source_files(read_json(jf, expect=dict), jf):
             pdf = P.data / rel
             if pdf.exists() and pdf.suffix.lower() == ".pdf" and P.job_pdfs in pdf.parents:
                 ev.append({"t": dt.datetime.fromtimestamp(pdf.stat().st_mtime).isoformat(timespec="seconds"),

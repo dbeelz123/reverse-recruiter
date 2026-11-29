@@ -18,6 +18,7 @@ section, line, find}. find is a LinkedIn search link with title and company quot
 only (check it; don't assume on-site). Next step: python engine/triaged.py check <cards.json>.
 """
 import csv
+import io
 import json
 import re
 import sys
@@ -26,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from locations import US_STATES
-from paths import read_json, write_json
+from paths import read_json, read_user_text, write_json
 
 STATUS = ("Viewed", "Saved", "Applied", "Promoted", "Easy Apply", "Be an early applicant", "Actively reviewing applicants")
 LOC = re.compile(r"\((Remote|Hybrid|On-site)\)$|Metropolitan Area$|^[A-Z][\w .'-]+ Area$|^United States$"
@@ -160,17 +161,23 @@ def main():
     if not src.is_file():
         sys.exit(f"No such file: {src}")
     if ext in (".txt", ".md"):
-        text = src.read_text(encoding="utf-8-sig")  # a byte-order mark would stick to the first title
+        text = read_user_text(src)  # utf-8-sig: a byte-order mark would stick to the first title
         cards = parse_paste(text)
         missed = unparsed_cards(text, cards)
     elif ext == ".csv":
-        with src.open(encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            missing = {"title", "company", "location"} - {(h or "").strip().lower() for h in reader.fieldnames or []}
-            if missing:
-                sys.exit(f"{src}: the header row needs columns {', '.join(sorted(missing))} "
-                         f"(found: {', '.join(reader.fieldnames or []) or 'none'})")
-            cards = from_rows(reader)
+        # Decoded in one go, so a file that isn't UTF-8 stops with the file named wherever the bad byte is; opened
+        # with newline="" as the csv module asks, so a line break inside a quoted field is kept.
+        try:
+            with src.open(encoding="utf-8-sig", newline="") as f:
+                text = f.read()
+        except (UnicodeDecodeError, OSError):
+            text = read_user_text(src)  # the same failure, reported with the file named
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        missing = {"title", "company", "location"} - {(h or "").strip().lower() for h in reader.fieldnames or []}
+        if missing:
+            sys.exit(f"{src}: the header row needs columns {', '.join(sorted(missing))} "
+                     f"(found: {', '.join(reader.fieldnames or []) or 'none'})")
+        cards = from_rows(reader)
     elif ext == ".json":
         rows = read_json(src, expect=list)
         if not all(isinstance(r, dict) for r in rows):

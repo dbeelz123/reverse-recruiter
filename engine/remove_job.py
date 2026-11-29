@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import sys
 
-from paths import Paths, is_score, latest_reviews, write_json, read_json
+from paths import Paths, is_score, latest_reviews, source_files, write_json, read_json
 
 
 def sittings(iv):
@@ -143,6 +143,8 @@ def main():
         sys.exit(f"No such job: {', '.join(unknown)} (no job record, review or ledger entry, and never removed "
                  f"before). Nothing was changed; check the job ID.")
 
+    for jid in args.job_ids:  # every record of the batch is checked before the first job is removed
+        source_files(read_json(P.jobs / f"{jid}.json", {}, expect=dict), P.jobs / f"{jid}.json")
     for jid in args.job_ids:
         done = []
         rec_p = P.jobs / f"{jid}.json"
@@ -156,7 +158,7 @@ def main():
         # A file the ledger now ties to another job is that job's: LinkedIn names a PDF after the title and company,
         # so a location twin or a repost saved over this job's file has the same name.
         pdfs, refused, others = [], [], []
-        for f in rec.get("source_files", []):
+        for f in source_files(rec, rec_p):
             owner = (ledger.get(f) or {}).get("job_id") if isinstance(ledger.get(f), dict) else None
             if not P.inside(data / f, P.job_pdfs):
                 refused.append(f)

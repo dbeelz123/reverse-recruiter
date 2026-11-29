@@ -118,6 +118,10 @@ def listing_entries(run, src):
         decision = x.get("decision") or ("dq" if status in ("auto DQ", "already DQ") else None)
         if decision is None:
             continue  # undecided listing: not triaged
+        for f in ("reason", "note", "status"):  # the reason is the first of these that holds anything
+            if x.get(f) is not None and not isinstance(x[f], str):
+                raise DataFileError(f"Malformed {src}: listings[{i}] ({x.get('id', 'no id')}) is decided but its "
+                                    f"'{f}' is not text: {x[f]!r}.")
         reason = x.get("reason") or x.get("note") or status or ""
         company = x.get("company")
         if not isinstance(company, str) or not company.strip():

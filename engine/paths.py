@@ -142,6 +142,32 @@ def read_job(path):
     return j
 
 
+def source_files(rec, path):
+    """A job record's 'source_files' (the files it was read from, relative to the data folder) as a list; none
+    recorded is an empty list. Anything but a list of paths as text stops with the record named: read as it stood,
+    text was taken a character at a time ("bad" became "a", "b", "d") and written back."""
+    files = rec.get("source_files")
+    if files is None:
+        return []
+    if not (isinstance(files, list) and all(isinstance(f, str) and f.strip() for f in files)):
+        raise DataFileError(f"Malformed job record {path}: 'source_files' must be a list of file paths as text, "
+                            f"not {files!r}. Fix it by hand; nothing was changed.")
+    return files
+
+
+def read_user_text(path, encoding="utf-8-sig"):
+    """A text file the user supplies (a pasted results page, a card file, a job description). One that isn't UTF-8,
+    or can't be opened, stops with the file named and what to do, instead of a traceback."""
+    try:
+        return Path(path).read_text(encoding=encoding)
+    except UnicodeDecodeError:
+        raise DataFileError(f"{path} isn't UTF-8 text. Save it again as UTF-8 (Notepad: Save as, Encoding UTF-8; a "
+                            f"spreadsheet: CSV UTF-8) and rerun. Nothing was recorded.")
+    except OSError as e:
+        raise DataFileError(f"Could not read {path}: {e.strerror or e}. Close whatever has the file open, check "
+                            f"that it is a file you can read, and rerun. Nothing was recorded.")
+
+
 def read_run(path):
     """A search-run file (6-system/search-runs/*.json), checked for the shape every reader relies on: an object;
     'round', when present, a whole number; 'listings', when present, a list of objects; 'saved_job_ids', when

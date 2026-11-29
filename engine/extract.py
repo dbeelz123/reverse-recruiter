@@ -14,7 +14,7 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from paths import Paths, read_json, write_json, tombstones
+from paths import Paths, read_json, source_files, write_json, tombstones
 
 import pymupdf
 
@@ -275,7 +275,7 @@ def main():
     # setting stops the run before any PDF is marked as processed. Stopping after the ledger was written lost the
     # run's summary for good: the next run had "nothing new" (2026-11-27 review).
     for f in sorted(jobs_dir.glob("*.json")):
-        read_json(f, expect=dict)
+        source_files(read_json(f, expect=dict), f)
     tombstones(P.removed)
     import triaged  # noqa: F401  (repost_check imports it; fail here, not after the ledger is written)
     now =dt.datetime.now().isoformat(timespec="seconds")
@@ -307,7 +307,7 @@ def main():
             rec.setdefault("job_id", job_id)
             rec["url"] = f"https://www.linkedin.com/jobs/view/{job_id}/"
             rec["list"] = list_name
-            files = set(rec.get("source_files", [])) | {key}
+            files = set(source_files(rec, out)) | {key}
             rec["source_files"] = sorted(files)
             if is_people:
                 rec["connections_1st"] = parse_people(lines)
@@ -387,8 +387,8 @@ def repost_check(P, new_ids, dup_files):
     out = []
     for f in dup_files:  # name-collision saves
         orig = dup_original(f)
-        dup_id = next((i for i, r in jobs.items() if f in r.get("source_files", [])), None)
-        orig_id = next((i for i, r in jobs.items() if orig in r.get("source_files", [])), None)
+        dup_id = next((i for i, r in jobs.items() if f in source_files(r, P.jobs / f"{i}.json")), None)
+        orig_id = next((i for i, r in jobs.items() if orig in source_files(r, P.jobs / f"{i}.json")), None)
         if dup_id and dup_id == orig_id:
             out.append(f"DUPLICATE SAVE (same job {dup_id}): {f} repeats {orig}; the copy can be deleted (the user's file: ask)")
         elif dup_id and orig_id:

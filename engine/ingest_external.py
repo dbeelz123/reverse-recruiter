@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
-from paths import Paths, read_json, removed_before, write_json
+from paths import Paths, read_json, read_user_text, removed_before, source_files, write_json
 
 SALARY = re.compile(r"\$\s?\d[\d,.]*\s?[Kk]?(?:\s?(?:-|–|to)\s?\$\s?\d[\d,.]*\s?[Kk]?)?")
 
@@ -55,7 +55,7 @@ def read_text(path: Path) -> str:
             sys.exit(f"Can't read {path} as a PDF ({str(e)[:120]}). Save it again as a PDF with selectable text, or "
                      f"save the description as .txt, and rerun.")
     if ext in (".txt", ".md"):
-        return path.read_text(encoding="utf-8").strip()
+        return read_user_text(path, encoding="utf-8").strip()
     raise SystemExit(f"Unsupported file type {ext}: use .docx, .pdf, .txt or .md")
 
 
@@ -119,6 +119,7 @@ def main():
     out = P.jobs / f"{a.id}.json"
     # Both are checked before anything is written, so a damaged file stops the ingest with the file named.
     rec = read_json(out, {}, expect=dict)
+    files = source_files(rec, out)
     ledger = read_json(P.ledger, {}, expect=dict)
     now = dt.datetime.now().isoformat(timespec="seconds")
     rec.update({
@@ -129,7 +130,7 @@ def main():
         # An option left out on a re-run keeps the stored value (as workplace always did): re-ingesting to record
         # a new status must not erase the location, source or employment type given the first time.
         "source": a.source or rec.get("source"),
-        "source_files": sorted(set(rec.get("source_files", [])) | {key}),
+        "source_files": sorted(set(files) | {key}),
         "title": a.title, "company": a.company, "location": a.location or rec.get("location"),
         "posted": None, "applicants": None,
         "workplace": a.workplace or rec.get("workplace"),
