@@ -550,7 +550,7 @@ def read_json(path, default=_REQUIRED, expect=None):
             raise DataFileError(f"Missing data file: {path}")
         return default
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # a leading byte-order mark is not damage
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise DataFileError(f"Damaged data file: {path}\n  {e}\n  Fix it by hand or restore it from a backup, "
                             f"then rerun.")

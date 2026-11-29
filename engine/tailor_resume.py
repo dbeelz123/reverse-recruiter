@@ -47,7 +47,7 @@ def main():
     except (OSError, zipfile.BadZipFile, KeyError, UnicodeDecodeError) as e:
         sys.exit(f"Can't read {src} as a Word document ({e}). Use the .docx saved from Word.")
     try:
-        edits = json.load(open(edits_file, encoding="utf-8"))
+        edits = json.load(open(edits_file, encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         sys.exit(f"Can't read {edits_file} ({e}).")
     if not (isinstance(edits, list) and edits and all(isinstance(e, list) and len(e) == 5 and all(isinstance(v, str) for v in e)

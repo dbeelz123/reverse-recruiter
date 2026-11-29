@@ -269,7 +269,7 @@ def load_manifest(kit, manifest=None):
     if not path.exists():
         raise SystemExit(f"No manifest at {path}. See the docstring of engine/prep_pdf.py for its format.")
     try:
-        m = json.loads(path.read_text(encoding="utf-8"))
+        m = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
         raise SystemExit(f"{path.name} isn't valid JSON: {e}")
     if not isinstance(m, dict):
