@@ -37,7 +37,7 @@ class BlocklistNames(SampleCase):
                     self.assertIn("Latin letters", str(e.exception))
         # A letter the comparison drops is no fault when what is left still names the company: the listing's
         # name loses the same letter.
-        ok = blocklist({"company_blocklist": [{"value": "Ørsted"}, {"value": "Яндекс Search"}, {"value": "Acme LLC"},
+        ok = blocklist({"company_blocklist": [{"value": "Ørsted"}, {"value": "Ørsted Wind"}, {"value": "Acme LLC"},
                                               {"value": "Café Group"}]}, "spec.json")
         self.assertIs(blocked_by("Ørsted A/S", ok), ok[0])
         self.assertIs(blocked_by("Acme LLC", ok), ok[2])
@@ -259,7 +259,7 @@ class Interviews(SampleCase):
         self.debrief("Dana", self.D1)
         self.iv("sent", "--round", "1", "--date", self.D2)
         self.assertIn("--unmark takes no --date", self.refused("--unmark", "--date", self.D3))
-        self.assertIn("owed again", self.iv("sent", "--round", "1", "--unmark"))
+        self.assertIn("counts as not sent", self.iv("sent", "--round", "1", "--unmark"))
         # A mark with no recipients behind it (made before the debrief): nothing is owed afterwards, and it says so.
         self.iv("schedule", "--round", "2", "--date", self.D3)
         out = self.ok("interviews.py", "--data", self.data, "sent", JOB, "--round", "2")
