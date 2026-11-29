@@ -10,4 +10,4 @@ To try it without changing these files, copy the folder first:
     cp -r sample-data demo-data
     python -B engine/build_report.py --data demo-data --round 2
 
-(`demo-data/` is git-ignored.) Job PDFs and the resume aren't included; the job records stand in for extracted PDFs.
+(In Windows Command Prompt, copy with `xcopy /E /I sample-data demo-data`. `demo-data/` is git-ignored.) Job PDFs and the resume aren't included; the job records stand in for extracted PDFs.

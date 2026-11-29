@@ -1,7 +1,8 @@
 """Every engine command runs cleanly against the fictional sample candidate."""
+import re
 import unittest
 
-from helpers import SampleCase
+from helpers import SAMPLE, SampleCase
 
 
 class EndToEnd(SampleCase):
@@ -29,6 +30,33 @@ class EndToEnd(SampleCase):
         self.assertIn("| 1 | 90 (80 +2 +8 net) | A |", report)          # connection bonus and adjustments
         self.assertIn("Hybrid in Chicago", report)                        # dealbreaker shown with its reason
         self.assertIn("(~37 mi)", report)                                 # local radius from places.json
+
+    def test_the_whole_sample_report_is_rebuilt_as_committed(self):
+        """Every ranked row, score, tier, exclusion and section, not only the rows the test above names: the report
+        rebuilt from the sample data is the one kept in sample-data/2-reports/, line for line. A dropped job, a
+        wrong rank or a wrong tier shows as a difference. The "Triage mode" section is left out: its pace and
+        volume lines are counted from today's date."""
+        name = "2-reports/2026-11-14-round-02-report.md"
+        committed = (SAMPLE / name).read_text(encoding="utf-8")
+        self.ok("build_report.py", "--data", self.data, "--round", "2")
+        rebuilt = (self.data / name).read_text(encoding="utf-8")
+
+        def stable(text):
+            out, skipping = [], False
+            for line in text.splitlines():
+                if line.startswith("#"):
+                    skipping = line.strip() == "### Triage mode"
+                if not skipping:
+                    out.append(line)
+            return out
+        self.assertEqual(stable(rebuilt), stable(committed))
+        # The comparison is of the real report: the ranked table and the dealbreaker write-ups are in it.
+        kept = stable(committed)
+        self.assertLess(len(kept), len(committed.splitlines()))            # the dated section was there, and left out
+        self.assertGreater(len(kept), 150)
+        ranked = [l for l in kept if re.match(r"\| \d+ \| [^|]+ \| [ABCDX?] \| ", l)]
+        self.assertEqual(len(ranked), 11, ranked)                          # the 11 sample jobs, each on its row
+        self.assertTrue(any(l.startswith("**Dealbreaker:**") for l in kept))
 
     def test_primer_check_passes_on_the_sample_kit(self):
         out = self.ok("primer.py", "--data", self.data, "check", "northwind")

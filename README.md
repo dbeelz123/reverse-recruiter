@@ -112,6 +112,8 @@ python -B engine/pipeline.py queue --data demo-data            # what to apply t
 python -B engine/interviews.py --data demo-data due --soon 14  # follow-ups owed
 ```
 
+These lines run as written in PowerShell, Git Bash and any POSIX shell. In Windows Command Prompt, leave out the `#` comments and copy the sample with `xcopy /E /I sample-data demo-data`.
+
 Run the test suite (unittest from the standard library; it needs the one package in `requirements.txt`, and pytest runs it too):
 
 ```bash

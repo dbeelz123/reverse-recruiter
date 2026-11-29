@@ -733,7 +733,7 @@ To try it without changing these files, copy the folder first:
     cp -r sample-data demo-data
     python -B engine/build_report.py --data demo-data --round 2
 
-(`demo-data/` is git-ignored.) Job PDFs and the resume aren't included; the job records stand in for extracted PDFs.
+(In Windows Command Prompt, copy with `xcopy /E /I sample-data demo-data`. `demo-data/` is git-ignored.) Job PDFs and the resume aren't included; the job records stand in for extracted PDFs.
 """)
     for sub in ("1-inbox/job-pdfs", "1-inbox/search-results", "1-inbox/role-explorer", "2-reports/archive",
                 "6-system/search-runs"):

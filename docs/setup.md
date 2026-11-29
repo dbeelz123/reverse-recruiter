@@ -16,6 +16,8 @@ cp -r sample-data demo-data                                      # scratch copy 
 python -B engine/build_report.py --data demo-data --round 2      # sanity check: rebuilds its ranked report
 ```
 
+These lines run as written in PowerShell, Git Bash and any POSIX shell. In Windows Command Prompt, leave out the `#` comments and copy the sample with `xcopy /E /I sample-data demo-data`.
+
 ## 2. Turn on the privacy hook (if you'll commit changes)
 
 Your personal details must never reach the repo. Keep a list of them **outside the repo** (your data folder is a good place) and point git at it:
