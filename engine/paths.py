@@ -222,6 +222,17 @@ def blocklist(spec, path):
             raise DataFileError(f"Malformed {path}: company_blocklist[{i}] can never match a company: {what}. "
                                 f"Names are compared by their Latin letters and digits: write the name that way "
                                 f"as the 'value', or add it under 'aliases'.")
+        # A name partly in another script, of which only legal words are left ("<name> LLC" reads as "llc"), would
+        # match every company that carries those words and not reliably its own. A dropped letter alone is no
+        # fault: the same name on a listing loses it too, and what is left still tells the company apart.
+        for n in names:
+            left = norm_name(n).split()
+            if left and all(w in LEGAL_SUFFIXES or w in ("the", "and") for w in left) \
+                    and any(ch.isalnum() and not norm_name(ch) for ch in n):
+                raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the name {n!r} is compared as "
+                                    f"{' '.join(left)!r}, because names are compared by their Latin letters and "
+                                    f"digits, and that would match every company with those words. Write the "
+                                    f"company's name in Latin letters.")
     return entries
 
 
@@ -311,10 +322,11 @@ def norm_name(s):
 
 def blocklist_names(entry):
     """The names one blocklist entry matches: the value's text before ' (' plus any 'aliases'. Category entries
-    (values starting 'Companies ...', e.g. 'Companies owned by ...') match only through their aliases."""
+    (values starting 'Companies ...', e.g. 'Companies owned by ...') match only through their aliases. A value that
+    is only a note in parentheses gives no name, with or without a space before it."""
     v = entry["value"]
-    names = [] if v.lower().startswith("companies ") else [v.split(" (")[0].strip()]
-    names += [a for a in entry.get("aliases", []) if isinstance(a, str) and a.strip()]
+    names = [] if v.lower().startswith("companies ") or v.lstrip().startswith("(") else [v.split(" (")[0].strip()]
+    names += [a for a in entry.get("aliases") or [] if isinstance(a, str) and a.strip()]
     return [n for n in names if n]
 
 

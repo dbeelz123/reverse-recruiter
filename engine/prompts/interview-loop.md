@@ -25,7 +25,7 @@ Then:
 
 ## Thank-you notes
 Draft one per person in `thank_you_to` (or one to the group when the candidate prefers), in `3-applications/<kit>/thank-you-round-R.md`, paste-ready. The candidate sends them; Claude never does.
-- **When:** within 24 hours. The timer is due the day after the interview until `interviews.py sent` marks it done. Run `sent` once per note: for a round held more than once it marks the sitting that has owed a note longest and says which; once the latest sitting's note is marked it changes nothing (`--correct` replaces a recorded date and `--unmark` takes back a mark made by mistake: the latest sitting's, or with `--sitting <date>` an earlier one's).
+- **When:** within 24 hours. The timer is due the day after the interview until `interviews.py sent` marks it done. Run `sent` once per note: for a round held more than once it marks the sitting that has owed a note longest and says which; once the latest sitting's note is marked it changes nothing (`--correct` replaces a recorded date and `--unmark` takes back a mark made by mistake: the latest sitting's, or with `--sitting <date or position>` an earlier one's; `--sitting 1` is the first held).
 - **Length:** 80–150 words. Three moves: thanks for something specific to that person; one callback to a moment from the conversation (from `landed`, or a question they asked); one line that adds value or closes a gap from `missed`, using facts from the career master only.
 - **Voice:** `voice-guide.md`, including the conversational voice; no hype, no em dashes, no new claims.
 - **Channel:** through a staffing firm, send to the recruiter to forward unless the candidate has direct contact details. Never guess an email address.

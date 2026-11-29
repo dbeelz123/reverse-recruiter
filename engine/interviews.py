@@ -7,9 +7,11 @@ Usage:
   python engine/interviews.py debrief <job> --round R --file debrief.json      # after the interview
   python engine/interviews.py sent <job> --round R [--date YYYY-MM-DD]          # one thank-you sent: run once per
                                       # sitting, oldest first; refused once the latest sitting's note is marked
-  python engine/interviews.py sent <job> --round R --correct|--unmark [--sitting YYYY-MM-DD] [--date ...]
+  python engine/interviews.py sent <job> --round R --correct [--date YYYY-MM-DD] [--sitting YYYY-MM-DD|N]
+  python engine/interviews.py sent <job> --round R --unmark [--sitting YYYY-MM-DD|N]
                                       # replace (--correct) or take back (--unmark) a recorded sent date: the
-                                      # latest sitting's, or that of the sitting held on the date given
+                                      # latest sitting's, or that of the sitting named by its date or its
+                                      # position (1 = the first held)
   python engine/interviews.py due [--soon N]                                    # everything owed now (or within N days)
   python engine/interviews.py lessons                                           # lessons and questions across interviews
 
@@ -72,13 +74,25 @@ def rounds_of(job):
     return [iv for iv in ivs if isinstance(iv, dict)] if isinstance(ivs, list) else []
 
 
+def num(iv):
+    """A round's number for a message: "?" when the record has none."""
+    return "?" if iv.get("round") is None else iv["round"]
+
+
+def texts(v):
+    """The text items of a debrief or thank-you answer: a list's text items, or one text as a list of one. A
+    hand-edited value of another shape (a number, null, objects in the list) has nothing to print."""
+    v = [v] if isinstance(v, str) else v if isinstance(v, list) else []
+    return [x for x in v if isinstance(x, str) and x.strip()]
+
+
 def find_round(job, rnd, create=False):
     if job.get("interviews") is not None and not isinstance(job["interviews"], list):
         # Nothing is written over it: what it holds may be the user's only record of a round.
         sys.exit(f"{short(job)}: \"interviews\" on the job record ({job.get('job_id')}.json) is not a list of "
                  f"rounds. Put it right by hand first; nothing was changed.")
     for iv in rounds_of(job):
-        if str(iv.get("round")) == str(rnd):
+        if iv.get("round") is not None and str(iv["round"]) == str(rnd):  # no number is not round "None"
             return iv
     if not create:
         sys.exit(f"No round {rnd} recorded for {job['company']}; schedule it first.")
@@ -115,9 +129,9 @@ def due_items(job, today, soon=0):
         d = day(iv.get("date"))
         if iv.get("status") == "scheduled" and d:
             if d < today:
-                out.append((d, f"Debrief round {iv.get('round', '?')} ({d}): tell me how it went"))
+                out.append((d, f"Debrief round {num(iv)} ({d}): tell me how it went"))
             elif d <= horizon:
-                out.append((d, f"Round {iv.get('round', '?')} on {d}" + (f" with {iv['with']}" if iv.get("with") else "")
+                out.append((d, f"Round {num(iv)} on {d}" + (f" with {iv['with']}" if iv.get("with") else "")
                                + ": run the staleness gate and the primer check"))
         # A thank-you is owed for every sitting that took place: the round as it stands once debriefed, and each
         # earlier sitting of a round held again (schedule --reopen), which was debriefed by definition.
@@ -127,9 +141,9 @@ def due_items(job, today, soon=0):
             ty = ty if isinstance(ty, dict) else {}
             # day() is None for an unreadable hand-edited due date: skipped here rather than crashing the comparison.
             if day(ty.get("due")) and not ty.get("sent") and day(ty["due"]) <= horizon:
-                to = ", ".join(ty.get("to") or []) or "the panel"
+                to = ", ".join(texts(ty.get("to"))) or "the panel"
                 out.append((day(ty["due"]),
-                            f"Send the round {iv.get('round', '?')} thank-you to {to} (draft in the kit folder)"))
+                            f"Send the round {num(iv)} thank-you to {to} (draft in the kit folder)"))
     # Timers run from the most recent dated event or interview on the job.
     # Steps on the same day keep the order they were recorded in (as pipeline.last_event does): the position breaks
     # the tie, not the stage's name, so "outreach, then applied" on one day runs the timer from applying. A finished
@@ -176,7 +190,7 @@ def schedule(P, job, a):
     if was in TERMINAL and not a.reopen:  # checked before anything changes: a closed-out job is never revived quietly
         sys.exit(f"{short(job)} is marked '{was}'. If the employer has come back to you, rerun with --reopen to "
                  f"schedule the interview and reopen it; otherwise check the job ID.")
-    held = next((iv for iv in rounds_of(job) if str(iv.get("round")) == str(a.round)
+    held = next((iv for iv in rounds_of(job) if iv.get("round") is not None and str(iv["round"]) == str(a.round)
                  and iv.get("status") == "done"), None)
     if held and not a.reopen:  # a debriefed round is never quietly reset to "scheduled" (due would ask again)
         sys.exit(f"{short(job)}: round {a.round} already took place ({held.get('date') or 'date unknown'}) and was "
@@ -226,8 +240,13 @@ def debrief(P, job, a):
     # A round debriefed without having been scheduled is recorded here the way `schedule` would have: the
     # application moves to the interview stage (unless it is already there, or closed out), so the queue, the
     # funnel and the follow-up timers see the interview instead of "applied, no response".
-    planned = any(str(x.get("round")) == str(a.round) for x in rounds_of(job))
+    planned = any(x.get("round") is not None and str(x["round"]) == str(a.round) for x in rounds_of(job))
     iv = find_round(job, a.round, create=True)
+    if iv.get("debrief") is not None and not isinstance(iv["debrief"], dict):
+        # Text or a list written there by hand may be the user's only note of the round: never written over.
+        sys.exit(f"{short(job)}: round {a.round}'s \"debrief\" on the job record ({job.get('job_id')}.json) is not "
+                 f"a set of answers ({str(iv['debrief'])[:40]!r}). Put it right by hand first (move the text to "
+                 f"\"how\", say). Nothing was changed.")
     if not planned:
         pl = job.setdefault("pipeline", {"events": []})
         if pl.get("status") not in ("interview", "offer") + tuple(TERMINAL):
@@ -241,7 +260,11 @@ def debrief(P, job, a):
     db = iv.setdefault("debrief", {})
     for k, v in data.items():
         if isinstance(v, list):
-            db[k] = list(dict.fromkeys((db.get(k) or []) + v))
+            # What the record holds stays, whatever its shape (one text, a number, an object): only a repeat of
+            # an item is left out.
+            had = db.get(k)
+            had = had if isinstance(had, list) else [] if had is None or had == "" else [had]
+            db[k] = [x for n, x in enumerate(had + v) if x not in (had + v)[:n]]
         else:
             db[k] = v
     iv["status"] = "done"
@@ -276,27 +299,42 @@ def sent(P, job, a):
     # not replace it without a word.
     marked = lambda s: s["thank_you"].get("sent") if isinstance(s.get("thank_you"), dict) else None
     recorded = marked(iv)
-    of = lambda s: f"the sitting of {s.get('date') or 'an unknown date'}"
+    every = earlier_sittings(iv) + [iv]  # in the order held; --sitting N counts from 1
+
+    def of(s):
+        if s.get("date"):
+            return f"the sitting of {s['date']}"
+        n = next(i for i, x in enumerate(every, 1) if x is s)
+        return f"sitting {n} (no date recorded)" if len(every) > 1 else "the sitting of an unknown date"
+    listed = (f"Its sittings: {', '.join(f'{n}: ' + str(s.get('date') or 'no date') for n, s in enumerate(every, 1))} "
+              f"(--sitting 1 is the first held).")
+    if a.unmark and a.date:
+        sys.exit(f"{short(job)}: --unmark takes no --date: it takes back the recorded sent date, it doesn't set "
+                 f"one. Nothing was changed.")
+    a.date = a.date or dt.date.today().isoformat()
     target = iv  # --correct and --unmark act on the round as it stands, unless --sitting names another sitting
-    if a.sitting:
+    if a.sitting is not None:
         if not (a.correct or a.unmark):
             sys.exit(f"{short(job)}: --sitting goes with --correct or --unmark. A plain `sent` marks the sitting "
                      f"that has owed a thank-you longest. Nothing was changed.")
-        every = earlier_sittings(iv) + [iv]
-        named = [s for s in every if s.get("date") == a.sitting]
-        if len(named) != 1:
-            sys.exit(f"{short(job)}: round {a.round} has {'more than one' if named else 'no'} sitting dated "
-                     f"{a.sitting}. Its sittings: {', '.join(str(s.get('date') or 'no date') for s in every)}. "
-                     f"Nothing was changed.")
-        target = named[0]
+        if isinstance(a.sitting, int):  # by position, for sittings with no date or with the same one
+            if not 1 <= a.sitting <= len(every):
+                sys.exit(f"{short(job)}: round {a.round} has no sitting {a.sitting}. {listed} Nothing was changed.")
+            target = every[a.sitting - 1]
+        else:
+            named = [s for s in every if s.get("date") == a.sitting]
+            if len(named) != 1:
+                sys.exit(f"{short(job)}: round {a.round} has {'more than one' if named else 'no'} sitting dated "
+                         f"{a.sitting}. {listed} Nothing was changed.")
+            target = named[0]
     if a.correct or a.unmark:
         # Asked for outright: replace, or take back, a recorded sent date. Never a way to mark a note.
         word, was = ("correct" if a.correct else "unmark"), marked(target)
-        unclear = bool(a.correct and not a.sitting and owing)  # the next plain `sent` would go to another sitting
+        unclear = bool(a.correct and a.sitting is None and owing)  # a plain `sent` would go to another sitting
         if unclear or not was:
             sys.exit(f"{short(job)}: round {a.round} has nothing to {word}: "
                      + (f"the thank-you for {of(owing[0])} is not marked as sent yet. Run `sent` without --correct "
-                        f"to mark it, or name the sitting to correct with --sitting." if unclear
+                        f"to mark it, or name the sitting to correct with --sitting. {listed}" if unclear
                         else f"no sent date is recorded for {of(target)}.") + " Nothing was changed.")
         if a.correct:
             target["thank_you"]["sent"] = a.date
@@ -305,7 +343,9 @@ def sent(P, job, a):
             target["thank_you"]["sent"] = None
             if not any(target["thank_you"].values()):  # a mark made before the debrief: back to how it was
                 del target["thank_you"]
-            done = f"mark removed (it was {was}, for {of(target)})"
+            done = (f"mark removed (it was {was}, for {of(target)}); "
+                    + ("the note is owed again" if "thank_you" in target
+                       else "no thank-you is recorded for it now: its debrief sets one when it names who to thank"))
         save(P, job)
         print(f"{short(job)}: round {a.round} thank-you {done}")
         return
@@ -362,19 +402,24 @@ def lessons(P):
     print(f"# Interview lessons ({len(rounds)} debriefed rounds)\n")
     for j, iv in rounds:
         db = iv["debrief"]
-        print(f"## {short(j)}: round {iv.get('round', '?')} ({iv.get('date') or 'date ?'})")
+        print(f"## {short(j)}: round {num(iv)} ({iv.get('date') or 'date ?'})")
         for k, label in (("how", "How it went"), ("signals", "Signals")):
             if db.get(k):
                 print(f"- {label}: {db[k]}")
         for k, label in (("landed", "Landed"), ("missed", "Missed"), ("lessons", "Lesson")):
-            for x in db.get(k) or []:
+            for x in texts(db.get(k)):
                 print(f"- {label}: {x}")
         print()
     asked = collections.Counter(re.sub(r"\s+", " ", q.strip().lower()) for _, iv in rounds
-                                for q in iv["debrief"].get("asked") or [])
+                                for q in texts(iv["debrief"].get("asked")))
     print("## Questions asked (most frequent first)")
     for q, n in asked.most_common():
         print(f"- {n}x {q}")
+
+
+def sitting_ref(s):
+    """argparse type for --sitting: a position (1, 2, ...) as a number, or a YYYY-MM-DD date as text."""
+    return int(s) if s.isascii() and s.isdigit() else iso_date(s)
 
 
 def main():
@@ -398,7 +443,7 @@ def main():
     t = sub.add_parser("sent")
     t.add_argument("job")
     t.add_argument("--round", required=True)
-    t.add_argument("--date", type=iso_date, default=dt.date.today().isoformat())
+    t.add_argument("--date", type=iso_date, default=None, help="the day the note was sent (default: today)")
     fix = t.add_mutually_exclusive_group()
     fix.add_argument("--correct", action="store_true",
                      help="replace the sent date already recorded for the round's latest sitting (without it, "
@@ -406,9 +451,10 @@ def main():
     fix.add_argument("--unmark", action="store_true",
                      help="take back the sent date recorded for the round's latest sitting (a note marked by "
                           "mistake); it is owed again")
-    t.add_argument("--sitting", type=iso_date, metavar="YYYY-MM-DD",
-                   help="with --correct or --unmark, for a round held more than once: the date of the sitting "
-                        "meant, instead of the latest")
+    t.add_argument("--sitting", type=sitting_ref, metavar="YYYY-MM-DD|N",
+                   help="with --correct or --unmark, for a round held more than once: the sitting meant instead "
+                        "of the latest, by its date or by its position (1 = the first held), which also works "
+                        "for sittings with no date or with the same one")
     u = sub.add_parser("due")
     u.add_argument("--soon", type=int, default=0, help="also list what falls due in the next N days")
     sub.add_parser("lessons")
