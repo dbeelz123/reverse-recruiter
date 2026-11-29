@@ -147,6 +147,7 @@ reverse-recruiter/
 │   ├─ sweep.py            backlog sweep → searches that bring removed jobs back to dismiss
 │   ├─ rescreen.py         flags jobs a newer rule may hit
 │   ├─ build_report.py     scores + caveats → ranked report
+│   ├─ score_sheet.py      on request: a spreadsheet showing how each job's score is made up
 │   ├─ metrics.py          search funnel and time per round
 │   ├─ precision.py        how often the agent's triage call matches the decision
 │   ├─ modes.py            Catch-up / Keep-up triage modes and when to switch

@@ -570,11 +570,12 @@ def main():
 
 
 def archive_earlier(P, rnd):
-    """Each round's report replaces the last: earlier rounds' reports and their images move to 2-reports/archive/.
-    Rebuilding the same round simply overwrites its own files."""
+    """Each round's report replaces the last: earlier rounds' reports, their images and their score sheets
+    (score_sheet.py, made on request) move to 2-reports/archive/. Rebuilding the same round simply overwrites its
+    own files."""
     moved = []
     for f in sorted(P.reports.glob("*-round-*")):
-        m = re.search(r"-round-(\d+)-(report\.md|funnel\.svg|tiers\.svg)$", f.name)
+        m = re.search(r"-round-(\d+)-(report\.md|funnel\.svg|tiers\.svg|scores\.xlsx)$", f.name)
         if f.is_file() and m and int(m.group(1)) < rnd:
             (P.reports / "archive").mkdir(exist_ok=True)
             f.replace(P.reports / "archive" / f.name)
