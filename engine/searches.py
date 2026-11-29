@@ -3,6 +3,10 @@
 Usage:  python engine/searches.py [--data my-data]
 Writes  <data>/2-reports/search-links.md (locations: engine/paths.py)
 
+Deliberate (code review, 2026-11-29): each run replaces search-links.md and archives nothing. The file is built
+entirely from searches.json and the spec, holds nothing of its own, and is not meant to be edited by hand; running
+the script again brings it back.
+
 Only builds URLs; it never opens or queries LinkedIn. You click the links yourself (Manual mode).
 LinkedIn URL parameters used: keywords, location, geoId, distance, f_WT (1 on-site, 2 remote, 3 hybrid),
 f_TPR (posted within: r86400 day, r604800 week, r2592000 month), f_E (4 mid-senior, 5 director), sortBy=DD.

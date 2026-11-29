@@ -87,13 +87,14 @@ def main():
     # radius, so a changed center or radius reaches jobs reviewed under the old one.
     load_places(P)
 
-    print(f"Re-screen against spec v{spec.get('version')}\n")
+    records = [read_job(f) for f in sorted(P.jobs.glob("*.json"))]  # all read first: a bad record stops the run
+    print(f"Re-screen against spec v{spec.get('version')}\n")       # before any job is printed, not part way
     checked = 0
-    for f in sorted(P.jobs.glob("*.json")):
-        j = read_job(f)
+    for j in records:
         r = reviews.get(j["job_id"]) or j.get("review")
         if not r:
-            print(f"NOT REVIEWED: {j['company']} - {j['title']} ({j['job_id']})\n")
+            print(f"NOT REVIEWED: {j.get('company') or '(no company)'} - {j.get('title') or '(no title)'} "
+                  f"({j['job_id']})\n")
             continue
         if r.get("tier") == "X":
             continue

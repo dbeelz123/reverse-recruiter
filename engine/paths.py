@@ -128,11 +128,17 @@ def match_key(name):
 
 def read_job(path):
     """A job record (6-system/jobs/<id>.json), checked for what every reader relies on: an object with a text
-    'job_id'. Anything else stops with the file named, instead of a traceback halfway through a run."""
+    'job_id', and a 'title', 'company' and 'location' that are text when they are there. Anything else stops with
+    the file named, instead of a traceback halfway through a run.
+    Deliberate: a title, company or location that is missing or null is allowed and reads as empty."""
     j = read_json(path, expect=dict)
     if not (isinstance(j.get("job_id"), str) and j["job_id"].strip()):
         raise DataFileError(f"Malformed job record {path}: it needs a 'job_id' as text (the file is named after "
                             f"it). Fix it by hand, or delete the file and run extract.py again.")
+    for field in ("title", "company", "location"):
+        if j.get(field) is not None and not isinstance(j[field], str):
+            raise DataFileError(f"Malformed job record {path}: '{field}' must be text, not {j[field]!r}. Fix it by "
+                                f"hand, or delete the file and run extract.py again.")
     return j
 
 
@@ -510,8 +516,8 @@ _REQUIRED = object()
 
 def read_json(path, default=_REQUIRED, expect=None):
     """Read a JSON data file. A missing file returns `default` (or stops with a clear message when no default is
-    given); a damaged file, or one whose top level isn't `expect` (dict or list), stops with a message naming the
-    file instead of a raw traceback."""
+    given); a damaged file, one that can't be read, or one whose top level isn't `expect` (dict or list), stops
+    with a message naming the file instead of a raw traceback."""
     path = Path(path)
     if not path.exists():
         if default is _REQUIRED:
@@ -522,6 +528,11 @@ def read_json(path, default=_REQUIRED, expect=None):
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise DataFileError(f"Damaged data file: {path}\n  {e}\n  Fix it by hand or restore it from a backup, "
                             f"then rerun.")
+    except OSError as e:
+        # The file is there but can't be opened: another program has it (on Windows), a sync is in progress, the
+        # permissions don't allow it, or a folder sits at its name. Nothing was read and nothing was changed.
+        raise DataFileError(f"Could not read {path}: {e.strerror or e}. Close whatever has the file open (an "
+                            f"editor, a sync in progress), check that it is a file you can read, and rerun.")
     if expect is not None and not isinstance(data, expect):
         raise DataFileError(f"Unexpected content in {path}: expected a JSON {expect.__name__}, "
                             f"found {type(data).__name__}.")
