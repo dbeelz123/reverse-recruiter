@@ -139,12 +139,89 @@ class RemoteAhead(SampleCase):
         self.commit_file()
         r = self.git("push", "--force", "origin", "main")
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f'git fetch "{self.remote.as_posix()}" refs/heads/main', r.stdout + r.stderr)
+        self.assertEqual(self.pasted(r.stdout + r.stderr), [self.remote.as_posix(), "refs/heads/main"])
         self.assertEqual(self.git("fetch", "-q", self.remote.as_posix(), "refs/heads/main").returncode, 0)
         r = self.git("push", "--force", "origin", "main")  # the advice worked: one commit checked, and pushed
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("1 commit(s) checked", r.stdout + r.stderr)
         self.assertNotEqual(self.head("refs/heads/main", cwd=self.remote), theirs)
+
+    def test_an_address_git_would_rewrite_again_gets_no_fetch_command(self):
+        """Pushed to the real place through pushInsteadOf, while another rule rewrites that address for a fetch:
+        the printed `git fetch <address>` went to the wrong place, and the user went round in a loop."""
+        self.move_the_remote_on()
+        mirror, decoy = self.bare("mirror.git"), self.bare("decoy.git")
+        self.git("remote", "set-url", "origin", mirror.as_posix())
+        self.git("config", f"url.{self.remote.as_posix()}.pushInsteadOf", mirror.as_posix())
+        self.git("config", f"url.{decoy.as_posix()}.insteadOf", self.remote.as_posix())
+        self.commit_file()
+        r = self.git("push", "--force", "origin", "main")
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn("is at an object this clone doesn't have", out)
+        self.assertNotIn("git fetch", out)  # no command is offered that would fetch from somewhere else
+        self.assertIn("insteadOf rules send a fetch of that address somewhere else", out)
+        self.assertIn(self.remote.as_posix(), out)
+
+    def test_the_printed_fetch_can_be_pasted_whatever_the_address_holds(self):
+        """The address was printed inside double quotes as it stood: a quote broke the line, and a "$(...)" in it
+        would run if pasted. (echo also ate a backslash under some shells.)"""
+        missing = "1234567890" * 4  # the remote's ref is at an object this clone doesn't have
+        odd = "C:/tmp/it's $(touch pwned) `x` a\\b.git"
+        r = self.hook(odd, [f"refs/heads/main {self.head()} refs/heads/main {missing}"])
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        quoted = "C:/tmp/it'\\''s $(touch pwned) `x` a\\b.git"
+        self.assertIn(f"git fetch '{quoted}' refs/heads/main", out)
+        self.assertEqual(self.pasted(out), [odd, "refs/heads/main"])  # pasted: git gets the address as it is
+        self.assertFalse((self.repo / "pwned").exists())              # ... and nothing in it was run
+
+    def test_a_ref_or_remote_named_with_shell_characters_is_quoted_too(self):
+        """Only the address was quoted. git allows ";" and "$" in a branch name and in a remote's name, and a
+        branch name can be someone else's choice: pasted, the printed line ran what followed the ";"."""
+        missing = "1234567890" * 4
+        ref = "refs/heads/t;touch${IFS}pwned-ref"
+        r = self.hook(self.remote.as_posix(), [f"refs/heads/main {self.head()} {ref} {missing}"], name="origin")
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn(f"git fetch origin '{ref}'", out)
+        self.assertEqual(self.pasted(out), ["origin", ref])
+        name = "o;echo>pwned-name"
+        # Added from the shell, as a user would and as the hook will look it up (on Windows the shell rewrites an
+        # argument holding ";" on its way to git, the same way both times).
+        added = subprocess.run(["sh", "-c", 'git remote add "$1" "$2"', "sh", name, self.remote.as_posix()],
+                               cwd=self.repo, capture_output=True, env=self.env())
+        self.assertEqual(added.returncode, 0, added.stderr)
+        r = self.hook(self.remote.as_posix(), [f"refs/heads/main {self.head()} refs/heads/main {missing}"], name=name)
+        out = r.stdout + r.stderr
+        self.assertIn(f"git fetch '{name}' refs/heads/main", out)
+        self.assertEqual(self.pasted(out), [name, "refs/heads/main"])
+        self.assertEqual([p.name for p in self.repo.iterdir() if p.name.startswith("pwned")], [])
+
+    def test_a_plain_name_and_address_are_printed_without_quotes(self):
+        """Quotes only where they are needed: the Windows command prompt doesn't read single quotes as quotes, so
+        an ordinary address in them could not be pasted there."""
+        missing = "1234567890" * 4
+        r = self.hook("C:/work/remote.git", [f"refs/heads/main {self.head()} refs/tags/v1.0 {missing}"])
+        self.assertIn("push again: git fetch C:/work/remote.git refs/tags/v1.0\n", r.stdout + r.stderr)
+
+    def test_a_partial_clone_does_not_fetch_the_object_it_is_asked_about(self):
+        """In a partial clone git fetches a missing object by itself when asked whether it is there: the hook
+        would have brought the remote's commit in quietly instead of stopping."""
+        theirs = self.move_the_remote_on()
+        for cwd, cmd in ((self.remote, ["config", "uploadpack.allowFilter", "true"]),
+                         (self.remote, ["config", "uploadpack.allowAnySHA1InWant", "true"]),
+                         (self.repo, ["config", "remote.origin.promisor", "true"]),
+                         (self.repo, ["config", "remote.origin.partialclonefilter", "blob:none"]),
+                         (self.repo, ["config", "extensions.partialClone", "origin"])):
+            self.assertEqual(self.git(*cmd, cwd=cwd).returncode, 0, cmd)
+        self.commit_file()
+        r = self.git("push", "--force", "origin", "main")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("git fetch origin refs/heads/main", r.stdout + r.stderr)
+        absent = self.git("cat-file", "-e", theirs, env={"GIT_NO_LAZY_FETCH": "1"})
+        self.assertNotEqual(absent.returncode, 0)  # still not here: nothing was fetched behind the user's back
+        self.assertEqual(self.git("cat-file", "-e", theirs).returncode, 0)  # (and git would have fetched it itself)
 
     def test_one_ref_that_moved_on_stops_the_whole_push(self):
         """Stated, not accidental: a ref skipped here would go out unchecked if the push is forced."""
@@ -161,7 +238,8 @@ class RemoteAhead(SampleCase):
         r = self.git("push", "--force", "origin", "main", "side")
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("git fetch origin refs/heads/side", r.stdout + r.stderr)
-        self.assertIn("whole push was stopped", r.stdout + r.stderr)
+        self.assertIn("whole push to this address was stopped before this ref's commits were checked",
+                      r.stdout + r.stderr)
         self.assertEqual(self.head("refs/heads/main", cwd=self.remote), before)
 
     def test_a_remote_ref_at_an_object_that_is_here_but_is_not_a_commit_is_not_the_moved_on_case(self):
@@ -224,9 +302,20 @@ class RemoteAhead(SampleCase):
         listing = [l for l in asked if "--get-url" not in l]
         self.assertEqual(len(listing), 1, asked)
 
-    def hook(self, address, lines):
+    def pasted(self, out):
+        """Paste the printed `git fetch ...` line into a shell, with printf standing in for git: returns the words
+        git would have been given, one per item."""
+        line = next(l for l in out.splitlines() if "push again: git fetch " in l)
+        words = line.split("push again: git fetch ", 1)[1]
+        script = self.tmp / "pasted.sh"
+        script.write_bytes(("printf '%s\\n' " + words + "\n").encode("utf-8"))
+        r = subprocess.run(["sh", script.as_posix()], cwd=self.repo, capture_output=True, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.decode("utf-8", "replace").splitlines()
+
+    def hook(self, address, lines, name="somewhere"):
         # Bytes in, as git writes the ref lines: in text mode Windows would end each line with a carriage return.
-        r = subprocess.run(["sh", "scripts/hooks/pre-push", "somewhere", address], cwd=self.repo,
+        r = subprocess.run(["sh", "scripts/hooks/pre-push", name, address], cwd=self.repo,
                            capture_output=True, env=self.env(), input="".join(l + "\n" for l in lines).encode())
         r.stdout, r.stderr = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
         return r

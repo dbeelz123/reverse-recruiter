@@ -48,6 +48,17 @@ n=0
 fresh=
 me="$(git config user.name) <$(git config user.email)>"
 
+# pasteable <text>: prints the text as one word of a command line that can be pasted into a shell as it is. Plain
+# names and addresses (letters, digits and _ . / : @ + = , -) are printed as they are, which every shell reads the
+# same way; anything else goes in single quotes, with a single quote inside written out, so nothing in it is
+# expanded or run.
+pasteable() {
+    case "$1" in
+        ''|*[!A-Za-z0-9_./:@+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 # scan <file> <what it is> [extra scan options]: stops the push when the scan finds something.
 scan() {
     file=$1
@@ -161,23 +172,31 @@ while read -r lref lsha rref rsha; do
     if ! is_zero "$rsha" && ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$rsha" 2>/dev/null; then
         # The remote's ref is at an object this clone doesn't have: someone, or another machine, pushed there
         # since the last fetch. git refuses such a push unless it is forced, and for a forced one the check
-        # can't tell what the push adds without that commit. So the hook stops here, before scanning anything
-        # (the whole history was scanned at this point, minutes of work for a push git then rejected). After the
-        # fetch the commit is here, and only what comes after it is checked.
+        # can't tell what the push adds without that commit. So the hook stops here, before scanning this ref's
+        # commits (the whole history was scanned at this point, minutes of work for a push git then rejected).
+        # After the fetch the commit is here, and only what comes after it is checked.
         # The whole push stops, other refs included: a ref skipped here would go out unchecked if the push is forced.
         # The fetch is from the address being pushed to, which is where that object is; a remote's name fetches
         # from its fetch address, which can be another place.
+        # (printf, not echo: an address may hold a backslash, which some shells' echo would interpret.)
+        printf '%s\n' "pre-push: the remote's $rref is at an object this clone doesn't have (pushed from elsewhere, or never fetched)."
+        # Every part of the printed command goes through pasteable: a ref or a remote can be named with ";" or "$",
+        # and the ref's name may be someone else's choice.
         if [ "$(git remote get-url "$1" 2>/dev/null)" = "$address" ]; then
-            from=$1
+            printf '%s\n' "  Fetch it, then push again: git fetch $(pasteable "$1") $(pasteable "$rref")"
+        elif [ "$(git ls-remote --get-url -- "$address" 2>/dev/null)" = "$address" ]; then
+            printf '%s\n' "  Fetch it, then push again: git fetch $(pasteable "$address") $(pasteable "$rref")"
         else
-            from="\"$address\""
+            # A fetch of that address would be rewritten once more (url.<base>.insteadOf) and go somewhere else,
+            # so there is no command to give that brings the object.
+            printf '%s\n' "  It has to be fetched from $address before this push can be checked, but this clone's"
+            printf '%s\n' "  url.<base>.insteadOf rules send a fetch of that address somewhere else. Fetch $rref from there"
+            printf '%s\n' "  with that rule switched off (see: git config --get-regexp 'url\..*\.insteadof'), then push again."
         fi
-        echo "pre-push: the remote's $rref is at an object this clone doesn't have (pushed from elsewhere, or never fetched)."
-        echo "  Fetch it, then push again: git fetch $from $rref"
-        echo "  The whole push was stopped before any commit was checked; nothing has left this machine."
+        printf '%s\n' "  The whole push to this address was stopped before this ref's commits were checked; nothing was pushed to it."
         exit 1
     fi
-    if ! is_zero "$rsha" && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    if ! is_zero "$rsha" && GIT_NO_LAZY_FETCH=1 git cat-file -e "$rsha^{commit}" 2>/dev/null; then
         commits=$(git rev-list "$rsha..$obj") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
     elif remote_holds && [ -s "$tmp/held.txt" ]; then
         # A commit vouched for as public is left out as well: the remote may hold only part of that history.
