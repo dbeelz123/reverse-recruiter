@@ -162,9 +162,11 @@ class WhatTheRemoteHolds(SampleCase):
         env = {k: v for k, v in os.environ.items() if k not in ("PRIVATE_TERMS", "REVERSE_RECRUITER_DATA")}
         env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         gone = (self.tmp / "no-such-remote.git").as_posix()
-        r = subprocess.run(["sh", "scripts/hooks/pre-push", "gone", gone], cwd=self.repo, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", env=env,
-                           input=f"refs/heads/main {head} refs/heads/topic {'0' * 40}\n")
+        # Bytes in, as git writes the ref line: in text mode Windows would end it with a carriage return, and the
+        # remote's hash would no longer read as "no object".
+        r = subprocess.run(["sh", "scripts/hooks/pre-push", "gone", gone], cwd=self.repo, capture_output=True, env=env,
+                           input=f"refs/heads/main {head} refs/heads/topic {'0' * 40}\n".encode())
+        r.stdout, r.stderr = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
         self.blocked(r, "private term")
         self.assertIn("could not be asked what it holds, so the whole history", r.stdout + r.stderr)
 

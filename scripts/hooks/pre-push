@@ -11,15 +11,18 @@
 #     they are someone other than this clone's own user.name / user.email (the owner's identity is public on
 #     purpose; anyone else's, as on a cherry-picked commit, is checked for private terms).
 # A file added in one commit and removed in the next is still caught: the push publishes both commits.
-# Which commits the remote "doesn't have yet": those after the remote's current commit for that ref. For a new ref
-# (or when that commit isn't in this clone), the remote itself is asked what it holds (`git ls-remote` on the address
-# being pushed to), and the commits it lists that this clone has too, with their history, are skipped. This clone's
+# Which commits the remote "doesn't have yet": those after the remote's current commit for that ref. When that
+# commit isn't in this clone (the remote moved on since the last fetch), the push is stopped with "fetch first":
+# git would refuse it unless forced, and a forced push can't be measured without that commit. For a new ref (or
+# one the remote has at an object that is here but isn't a commit), the remote itself is asked what it holds
+# (`git ls-remote` on the address being pushed to), and the commits it lists that this clone has too, with their history, are skipped. This clone's
 # remote-tracking branches are not used for that: they describe the address a remote was last FETCHED from, which
 # is not the place being pushed to after `git remote set-url`, or with a separate push address. What some other
 # remote holds proves nothing either (a private backup may hold commits that were never checked). When the remote
-# lists nothing this clone has (an empty remote, or one whose branches were never fetched), every commit is
-# checked, unless `git config reverse-recruiter.published <commit>` names one the user vouches for as already
-# public, in which case only the commits after it are.
+# lists nothing this clone has (an empty remote, or one whose branches were never fetched), or can't be asked (it
+# doesn't answer, or git would rewrite its address again), every commit is checked. `git config
+# reverse-recruiter.published <commit>` names a commit the user vouches for as already public: that commit and
+# its history are skipped as well for such a ref, whatever the remote lists.
 #
 # git passes the remote's name and address as $1 and $2, and one line per ref on standard input:
 #   <local ref> <local object> <remote ref> <remote object>
@@ -31,7 +34,13 @@ need_terms
 GIT_NO_REPLACE_OBJECTS=1
 export GIT_NO_REPLACE_OBJECTS
 
-zero=0000000000000000000000000000000000000000
+# is_zero <hash>: git writes "no object" (a new ref, a deleted one) as all zeros, 40 or 64 of them by hash format.
+is_zero() {
+    case "$1" in
+        *[!0]*) return 1 ;;
+    esac
+    return 0
+}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 dir="$tmp/c"  # one short folder, reused for each commit (long paths under a 40-character name can exceed Windows' limit)
@@ -49,8 +58,14 @@ scan() {
         echo "pre-push: $what failed the privacy scan."
         echo "Push blocked. Nothing has left this machine: change it, then push again."
         if [ -n "$fresh" ]; then
-            echo "(${why:-That remote lists no commit this clone has}, so the whole history was checked. If the remote"
-            echo " already holds branches, fetch them first (git fetch <its name>); an empty remote has nothing to fetch."
+            # Only for a ref whose whole history was checked ($fresh is cleared at the start of each ref).
+            if [ -n "$unasked" ]; then
+                echo "(That remote could not be asked what it holds (it did not answer, or git rewrites its address:"
+                echo " url.<base>.insteadOf), so the whole history was checked."
+            else
+                echo "(That remote lists no commit this clone has, so the whole history was checked. If the remote"
+                echo " already holds branches, fetch them first (git fetch <its name>); an empty remote has nothing to fetch."
+            fi
             echo " If the history up to some commit is already public elsewhere and you vouch for it:"
             echo " git config reverse-recruiter.published <the commit's full hash>.)"
         fi
@@ -97,9 +112,9 @@ remote_holds() {
         | sed -n 's/^\([0-9a-f][0-9a-f]*\) commit [0-9][0-9]*$/^\1/p' > "$tmp/held.txt"
     return 0
 }
-# When the remote lists nothing this clone has (a new, empty remote), reverse-recruiter.published may name a
-# commit the user vouches for as already public; without it every commit is checked. It must be a full commit
-# hash: a branch name, HEAD or a tag moves, and would switch the check off for good.
+# reverse-recruiter.published may name a commit the user vouches for as already public: it and its history are
+# skipped for a new ref, with whatever the remote lists; with neither, every commit is checked. It must be a full
+# commit hash: a branch name, HEAD or a tag moves, and would switch the check off for good.
 published=$(git config --get reverse-recruiter.published)
 if [ -n "$published" ]; then
     case "$published" in
@@ -115,7 +130,8 @@ fi
 
 while read -r lref lsha rref rsha; do
     [ -z "$lsha" ] && continue
-    [ "$lsha" = "$zero" ] && continue  # deleting a remote ref publishes nothing
+    is_zero "$lsha" && continue  # deleting a remote ref publishes nothing
+    fresh=  # set below when this ref's whole history is checked; the hint in scan() is for that ref only
 
     printf '%s\n' "$rref" > "$tmp/ref-name.txt"
     scan "$tmp/ref-name.txt" "the name of $rref"
@@ -141,7 +157,27 @@ while read -r lref lsha rref rsha; do
     fi
 
     # The commits this push adds (see the top of this file).
-    if [ "$rsha" != "$zero" ] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    # (GIT_NO_LAZY_FETCH: a partial clone must not quietly fetch the object it is being asked about.)
+    if ! is_zero "$rsha" && ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$rsha" 2>/dev/null; then
+        # The remote's ref is at an object this clone doesn't have: someone, or another machine, pushed there
+        # since the last fetch. git refuses such a push unless it is forced, and for a forced one the check
+        # can't tell what the push adds without that commit. So the hook stops here, before scanning anything
+        # (the whole history was scanned at this point, minutes of work for a push git then rejected). After the
+        # fetch the commit is here, and only what comes after it is checked.
+        # The whole push stops, other refs included: a ref skipped here would go out unchecked if the push is forced.
+        # The fetch is from the address being pushed to, which is where that object is; a remote's name fetches
+        # from its fetch address, which can be another place.
+        if [ "$(git remote get-url "$1" 2>/dev/null)" = "$address" ]; then
+            from=$1
+        else
+            from="\"$address\""
+        fi
+        echo "pre-push: the remote's $rref is at an object this clone doesn't have (pushed from elsewhere, or never fetched)."
+        echo "  Fetch it, then push again: git fetch $from $rref"
+        echo "  The whole push was stopped before any commit was checked; nothing has left this machine."
+        exit 1
+    fi
+    if ! is_zero "$rsha" && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
         commits=$(git rev-list "$rsha..$obj") || { echo "pre-push: could not list the commits to check; push blocked."; exit 1; }
     elif remote_holds && [ -s "$tmp/held.txt" ]; then
         # A commit vouched for as public is left out as well: the remote may hold only part of that history.
