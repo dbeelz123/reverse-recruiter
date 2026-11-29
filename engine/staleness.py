@@ -177,7 +177,11 @@ def same_company(a, b):
     text sits inside "union pacific" and marked that company's job open or closed.
     A name written apart or together is matched from the start of the other name only, where a shortened name
     keeps its words: anywhere in the name, "Globe Wide Technologies" (its key is "globe wide") would be "Acme
-    Globewide" too."""
+    Globewide" too.
+    Known limit of the last rule: a name written apart whose words, joined, are the first word of another
+    employer's name matches it ("Work Day Staffing" and "Workday"). It cannot be told from "T-Mobile US" and
+    "TMobile", it is the same looseness as "Acme" and "Acme Robotics", and the tracker still needs the title to
+    match."""
     x, y = match_key(a).split(), match_key(b).split()
     if not x or not y:
         return False

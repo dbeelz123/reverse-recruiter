@@ -43,8 +43,10 @@ def main():
     rules = [(kind, r) for kind, section in (("DEALBREAKER", "dealbreakers"), ("NEGATIVE", "negatives"),
                                              ("QUALIFIER", "qualifiers"))
              for r in spec_rules(spec, P.spec, section) if r["status"] == "confirmed"]
-    blocklist(spec, P.spec)
+    # The statuses first, then the names (blocklist): an entry with a mistyped status and no name is reported for
+    # its status, the slip that would drop it from this run.
     blocked = [b for b in spec_rules(spec, P.spec, "company_blocklist") if b["status"] == "confirmed"]
+    blocklist(spec, P.spec)
     loc_rule = location_rule(spec, P.spec)
     center, radius = loc_rule["center"], loc_rule["radius"]
     home_state = home_state_of(loc_rule["name"]) if center else None

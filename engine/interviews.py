@@ -7,7 +7,9 @@ Usage:
   python engine/interviews.py debrief <job> --round R --file debrief.json      # after the interview
   python engine/interviews.py sent <job> --round R [--date YYYY-MM-DD]          # one thank-you sent: run once per
                                       # sitting, oldest first; refused once the latest sitting's note is marked
-                                      # (--correct replaces the date recorded for the latest sitting)
+  python engine/interviews.py sent <job> --round R --correct|--unmark [--sitting YYYY-MM-DD] [--date ...]
+                                      # replace (--correct) or take back (--unmark) a recorded sent date: the
+                                      # latest sitting's, or that of the sitting held on the date given
   python engine/interviews.py due [--soon N]                                    # everything owed now (or within N days)
   python engine/interviews.py lessons                                           # lessons and questions across interviews
 
@@ -62,13 +64,28 @@ def day(s):
         return None
 
 
+def rounds_of(job):
+    """The interview rounds on a job record or tombstone: the objects in its "interviews" list. A hand-edited item
+    of another shape (text, a number, null) is skipped by every reader and left where it is; an "interviews"
+    that is not a list counts as none."""
+    ivs = job.get("interviews")
+    return [iv for iv in ivs if isinstance(iv, dict)] if isinstance(ivs, list) else []
+
+
 def find_round(job, rnd, create=False):
-    for iv in job.setdefault("interviews", []):
+    if job.get("interviews") is not None and not isinstance(job["interviews"], list):
+        # Nothing is written over it: what it holds may be the user's only record of a round.
+        sys.exit(f"{short(job)}: \"interviews\" on the job record ({job.get('job_id')}.json) is not a list of "
+                 f"rounds. Put it right by hand first; nothing was changed.")
+    for iv in rounds_of(job):
         if str(iv.get("round")) == str(rnd):
             return iv
     if not create:
         sys.exit(f"No round {rnd} recorded for {job['company']}; schedule it first.")
     iv = {"round": str(rnd), "date": None, "status": "scheduled"}
+    job.setdefault("interviews", [])
+    if job["interviews"] is None:
+        job["interviews"] = []
     job["interviews"].append(iv)
     return iv
 
@@ -93,14 +110,14 @@ def due_items(job, today, soon=0):
         return []
     horizon = today + dt.timedelta(days=soon)
     out = []
-    ivs = job.get("interviews") or []
+    ivs = rounds_of(job)
     for iv in ivs:
         d = day(iv.get("date"))
         if iv.get("status") == "scheduled" and d:
             if d < today:
-                out.append((d, f"Debrief round {iv['round']} ({d}): tell me how it went"))
+                out.append((d, f"Debrief round {iv.get('round', '?')} ({d}): tell me how it went"))
             elif d <= horizon:
-                out.append((d, f"Round {iv['round']} on {d}" + (f" with {iv['with']}" if iv.get("with") else "")
+                out.append((d, f"Round {iv.get('round', '?')} on {d}" + (f" with {iv['with']}" if iv.get("with") else "")
                                + ": run the staleness gate and the primer check"))
         # A thank-you is owed for every sitting that took place: the round as it stands once debriefed, and each
         # earlier sitting of a round held again (schedule --reopen), which was debriefed by definition.
@@ -112,7 +129,7 @@ def due_items(job, today, soon=0):
             if day(ty.get("due")) and not ty.get("sent") and day(ty["due"]) <= horizon:
                 to = ", ".join(ty.get("to") or []) or "the panel"
                 out.append((day(ty["due"]),
-                            f"Send the round {iv['round']} thank-you to {to} (draft in the kit folder)"))
+                            f"Send the round {iv.get('round', '?')} thank-you to {to} (draft in the kit folder)"))
     # Timers run from the most recent dated event or interview on the job.
     # Steps on the same day keep the order they were recorded in (as pipeline.last_event does): the position breaks
     # the tie, not the stage's name, so "outreach, then applied" on one day runs the timer from applying. A finished
@@ -159,7 +176,7 @@ def schedule(P, job, a):
     if was in TERMINAL and not a.reopen:  # checked before anything changes: a closed-out job is never revived quietly
         sys.exit(f"{short(job)} is marked '{was}'. If the employer has come back to you, rerun with --reopen to "
                  f"schedule the interview and reopen it; otherwise check the job ID.")
-    held = next((iv for iv in job.get("interviews", []) if str(iv.get("round")) == str(a.round)
+    held = next((iv for iv in rounds_of(job) if str(iv.get("round")) == str(a.round)
                  and iv.get("status") == "done"), None)
     if held and not a.reopen:  # a debriefed round is never quietly reset to "scheduled" (due would ask again)
         sys.exit(f"{short(job)}: round {a.round} already took place ({held.get('date') or 'date unknown'}) and was "
@@ -209,7 +226,7 @@ def debrief(P, job, a):
     # A round debriefed without having been scheduled is recorded here the way `schedule` would have: the
     # application moves to the interview stage (unless it is already there, or closed out), so the queue, the
     # funnel and the follow-up timers see the interview instead of "applied, no response".
-    planned = any(str(x.get("round")) == str(a.round) for x in job.get("interviews") or [])
+    planned = any(str(x.get("round")) == str(a.round) for x in rounds_of(job))
     iv = find_round(job, a.round, create=True)
     if not planned:
         pl = job.setdefault("pipeline", {"events": []})
@@ -257,18 +274,40 @@ def sent(P, job, a):
         owing.append(iv)
     # The date already recorded for the round as it stands, if any: once every note is marked, one more `sent` must
     # not replace it without a word.
-    recorded = iv["thank_you"].get("sent") if isinstance(iv.get("thank_you"), dict) else None
+    marked = lambda s: s["thank_you"].get("sent") if isinstance(s.get("thank_you"), dict) else None
+    recorded = marked(iv)
     of = lambda s: f"the sitting of {s.get('date') or 'an unknown date'}"
-    if a.correct:
-        # Asked for outright: replace the recorded date of the round as it stands. Never a way to mark a note.
-        if owing or not recorded:
-            sys.exit(f"{short(job)}: round {a.round} has nothing to correct: "
+    target = iv  # --correct and --unmark act on the round as it stands, unless --sitting names another sitting
+    if a.sitting:
+        if not (a.correct or a.unmark):
+            sys.exit(f"{short(job)}: --sitting goes with --correct or --unmark. A plain `sent` marks the sitting "
+                     f"that has owed a thank-you longest. Nothing was changed.")
+        every = earlier_sittings(iv) + [iv]
+        named = [s for s in every if s.get("date") == a.sitting]
+        if len(named) != 1:
+            sys.exit(f"{short(job)}: round {a.round} has {'more than one' if named else 'no'} sitting dated "
+                     f"{a.sitting}. Its sittings: {', '.join(str(s.get('date') or 'no date') for s in every)}. "
+                     f"Nothing was changed.")
+        target = named[0]
+    if a.correct or a.unmark:
+        # Asked for outright: replace, or take back, a recorded sent date. Never a way to mark a note.
+        word, was = ("correct" if a.correct else "unmark"), marked(target)
+        unclear = bool(a.correct and not a.sitting and owing)  # the next plain `sent` would go to another sitting
+        if unclear or not was:
+            sys.exit(f"{short(job)}: round {a.round} has nothing to {word}: "
                      + (f"the thank-you for {of(owing[0])} is not marked as sent yet. Run `sent` without --correct "
-                        f"to mark it." if owing else "no sent date is recorded for it.") + " Nothing was changed.")
-        iv["thank_you"]["sent"] = a.date
+                        f"to mark it, or name the sitting to correct with --sitting." if unclear
+                        else f"no sent date is recorded for {of(target)}.") + " Nothing was changed.")
+        if a.correct:
+            target["thank_you"]["sent"] = a.date
+            done = f"sent date corrected from {was} to {a.date} (for {of(target)})"
+        else:
+            target["thank_you"]["sent"] = None
+            if not any(target["thank_you"].values()):  # a mark made before the debrief: back to how it was
+                del target["thank_you"]
+            done = f"mark removed (it was {was}, for {of(target)})"
         save(P, job)
-        print(f"{short(job)}: round {a.round} thank-you sent date corrected from {recorded} to {a.date} "
-              f"(for {of(iv)})")
+        print(f"{short(job)}: round {a.round} thank-you {done}")
         return
     if owing:
         owing[0]["thank_you"]["sent"] = a.date
@@ -276,8 +315,8 @@ def sent(P, job, a):
     elif recorded:
         sys.exit(f"{short(job)}: round {a.round} owes no thank-you: the one for {of(iv)} is already marked as "
                  f"sent ({recorded})" + (", and no earlier sitting owes one" if earlier_sittings(iv) else "")
-                 + f". Nothing was changed. If {recorded} is the "
-                 f"wrong date, rerun with --correct; otherwise check the round number.")
+                 + f". Nothing was changed. If {recorded} is the wrong date, rerun with --correct; if that note "
+                 f"was not sent, with --unmark; otherwise check the round number.")
     else:
         # Nothing recorded as owed and nothing marked: the note went out before the debrief was recorded, or no
         # recipients were given. That only makes sense for a sitting that has taken place: marking one still to
@@ -291,8 +330,8 @@ def sent(P, job, a):
             iv["thank_you"] = {}
         iv["thank_you"]["sent"] = a.date
         # Said outright, so a mark that went to a sitting the user didn't mean is seen at once.
-        which = of(iv) + (", not debriefed yet: its debrief will keep this mark" if iv.get("status") == "scheduled"
-                          else "")
+        which = of(iv) + (", not debriefed yet: its debrief will keep this mark; --unmark takes it back"
+                          if iv.get("status") == "scheduled" else "")
     save(P, job)
     print(f"{short(job)}: round {a.round} thank-you sent {a.date} (for {which})")
 
@@ -313,16 +352,17 @@ def lessons(P):
     # count here like any other, in the order the sittings took place.
     rounds = []
     for j in jobs:
-        for iv in j.get("interviews") or []:
+        for iv in rounds_of(j):
             sittings = [dict(e, round=iv.get("round")) for e in earlier_sittings(iv)]
-            rounds += [(j, s) for s in sittings + [iv] if s.get("debrief")]
+            # A debrief hand-edited into text has no lists to read: skipped, like any other odd shape.
+            rounds += [(j, s) for s in sittings + [iv] if isinstance(s.get("debrief"), dict) and s["debrief"]]
     if not rounds:
         print("No debriefs yet.")
         return
     print(f"# Interview lessons ({len(rounds)} debriefed rounds)\n")
     for j, iv in rounds:
         db = iv["debrief"]
-        print(f"## {short(j)}: round {iv['round']} ({iv.get('date') or 'date ?'})")
+        print(f"## {short(j)}: round {iv.get('round', '?')} ({iv.get('date') or 'date ?'})")
         for k, label in (("how", "How it went"), ("signals", "Signals")):
             if db.get(k):
                 print(f"- {label}: {db[k]}")
@@ -359,9 +399,16 @@ def main():
     t.add_argument("job")
     t.add_argument("--round", required=True)
     t.add_argument("--date", type=iso_date, default=dt.date.today().isoformat())
-    t.add_argument("--correct", action="store_true",
-                   help="replace the sent date already recorded for the round's latest sitting (without it, `sent` "
-                        "marks one note that is still owed and never changes a recorded date)")
+    fix = t.add_mutually_exclusive_group()
+    fix.add_argument("--correct", action="store_true",
+                     help="replace the sent date already recorded for the round's latest sitting (without it, "
+                          "`sent` marks one note that is still owed and never changes a recorded date)")
+    fix.add_argument("--unmark", action="store_true",
+                     help="take back the sent date recorded for the round's latest sitting (a note marked by "
+                          "mistake); it is owed again")
+    t.add_argument("--sitting", type=iso_date, metavar="YYYY-MM-DD",
+                   help="with --correct or --unmark, for a round held more than once: the date of the sitting "
+                        "meant, instead of the latest")
     u = sub.add_parser("due")
     u.add_argument("--soon", type=int, default=0, help="also list what falls due in the next N days")
     sub.add_parser("lessons")

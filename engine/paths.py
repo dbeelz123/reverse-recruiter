@@ -206,6 +206,22 @@ def blocklist(spec, path):
             raise DataFileError(f"Malformed {path}: company_blocklist[{i}] 'case_by_case' must be true or false.")
         if b.get("match", "exact") != "exact":
             raise DataFileError(f"Malformed {path}: company_blocklist[{i}] 'match' can only be \"exact\".")
+        # Names are compared by their Latin letters and digits (norm_name). A name with none ("???", a name in
+        # another script) can never match, not even its own company, so it is named here instead of being carried
+        # as an entry that blocks nothing. A category entry ("Companies ...") matches only through its aliases
+        # and may stand as a note with none.
+        # An unreadable 'value' is fine beside an alias that can be read (the entry matches by the alias); an
+        # unreadable alias never is.
+        names = blocklist_names(b)
+        dead = [a for a in al or [] if not norm_name(a)]
+        usable = any(norm_name(n) for n in names) or b["value"].strip().lower().startswith("companies ")
+        if dead or not usable:
+            unreadable = dead or [n for n in names if not norm_name(n)]
+            what = (f"the name {unreadable[0]!r} has no Latin letters or digits" if unreadable
+                    else f"its 'value' {b['value']!r} gives no name (the name is the text before \" (\")")
+            raise DataFileError(f"Malformed {path}: company_blocklist[{i}] can never match a company: {what}. "
+                                f"Names are compared by their Latin letters and digits: write the name that way "
+                                f"as the 'value', or add it under 'aliases'.")
     return entries
 
 
@@ -237,9 +253,10 @@ def spec_rules(spec, path, section):
                                 f"status_legend in the same file.")
     # A confirmed rule is screened and printed by its text, so it needs one. A rule that is not confirmed is never
     # screened: one kept only as a note (rejected, retired) may lack its text without stopping anything.
-    # (A blocklist entry is the exception: blocklist() requires its company name whatever the status.)
+    # A blocklist entry is the exception: blocklist() requires its company name whatever the status, and says so
+    # in its own words, so the name is left to it.
     for i, r in enumerate(entries):
-        if r["status"] == "confirmed" and not (isinstance(r.get("value"), str) and r["value"].strip()):
+        if section != "company_blocklist" and r["status"] == "confirmed" and not (isinstance(r.get("value"), str) and r["value"].strip()):
             raise DataFileError(f"Malformed {path}: {section}[{i}] is confirmed but has no 'value': the rule in "
                                 f"words.")
     return entries
