@@ -18,6 +18,7 @@ Folders you add beside these are yours: no script reads them. The pre-commit hoo
 import json
 import os
 import re
+import itertools
 import unicodedata
 from pathlib import Path
 
@@ -229,19 +230,29 @@ def blocklist(spec, path):
         # A name partly in another script is compared by its Latin part alone ("<name> Search" reads as "search",
         # "<name> LLC" as "llc"), which matches other companies and not reliably its own; so is a name of which
         # the comparison drops a whole word ("Ø Search"). A Latin letter dropped inside a word ("Ørsted") is no
-        # fault: the same name on a listing loses it too, and the word left still tells the company apart. Marks
-        # that are no letter of any script (the okina in "Hawaiʻi", an apostrophe written as a modifier letter)
-        # are dropped like punctuation and never count.
+        # fault: the same name on a listing loses it too, and the word left still tells the company apart. A
+        # modifier mark (the okina in "Hawaiʻi", an apostrophe written as a modifier letter) is no letter of
+        # another script: inside a word it is dropped like punctuation, and only a word made of nothing else is
+        # a lost word.
         for n in names:
             left = norm_name(n).split()
-            dropped = [ch for ch in n if ch.isalnum() and not norm_name(ch) and unicodedata.category(ch) != "Lm"]
-            foreign = [ch for ch in dropped if not unicodedata.name(ch, "").startswith("LATIN ")]
-            lost_word = any(any(ch in dropped for ch in word) and not norm_name(word) for word in n.split())
-            if left and (foreign or lost_word):
-                raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the name {n!r} is compared as "
-                                    f"{' '.join(left)!r}, because names are compared by their Latin letters and "
-                                    f"digits, and that would match other companies. Write the company's name in "
-                                    f"Latin letters.")
+            if not left:
+                continue  # nothing readable at all: handled above (fine beside an alias that can be read)
+            foreign = [ch for ch in n if ch.isalnum() and not norm_name(ch) and unicodedata.category(ch) != "Lm"
+                       and not unicodedata.name(ch, "").startswith("LATIN ")]
+            # The words as the comparison sees them: it ends a word at anything that is no letter or digit, so
+            # "Ø-Search" has the word "Ø" just as "Ø Search" has.
+            words = ["".join(g) for is_word, g in itertools.groupby(n, key=str.isalnum) if is_word]
+            lost = [w for w in words if not norm_name(w)]
+            how = (f"Names are compared by their unaccented Latin letters (a to z) and digits, so this one is "
+                   f"compared as {' '.join(left)!r}, which would match other companies.")
+            if foreign:
+                raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the name {n!r} is partly in "
+                                    f"another script. {how} Write the whole name in Latin letters.")
+            if lost:
+                raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the word {lost[0]!r} in the name "
+                                    f"{n!r} is dropped whole when names are compared. {how} Write that word with "
+                                    f"the letters a to z.")
     return entries
 
 
