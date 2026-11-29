@@ -60,8 +60,8 @@ class Base(SampleCase):
 
     def scores(self):
         rows = read_sheet(self.data / SHEET, 1)
-        head = rows[0]
-        return head, [dict(zip(head, r + [""] * (len(head) - len(r)))) for r in rows[1:]]
+        head = rows[1]  # row 1 names each group of columns; row 2 is the columns
+        return head, [dict(zip(head, r + [""] * (len(head) - len(r)))) for r in rows[2:]]
 
     def split(self):
         head, rows = self.scores()
@@ -93,7 +93,7 @@ class Layout(Base):
         self.assertGreater(min(totals) + 100, 0)
         with zipfile.ZipFile(self.data / SHEET) as z:
             sheet = z.read("xl/worksheets/sheet1.xml").decode("utf-8")
-        self.assertIn(f'<mergeCell ref="A{len(ranked) + 2}:', sheet)       # the titled row spans the table
+        self.assertIn(f'<mergeCell ref="A{len(ranked) + 3}:', sheet)       # the titled row spans the table
         self.assertIn('state="frozen"', sheet)
 
     def test_the_parts_add_up_to_the_total_and_penalties_carry_a_minus(self):
@@ -117,8 +117,8 @@ class Layout(Base):
         formats = {f.get("numFmtId"): f.get("formatCode") for f in styles.find("m:numFmts", NS)}
         xfs = [x.get("numFmtId") for x in styles.find("m:cellXfs", NS)]
         shown = lambda c: formats.get(xfs[int(c.get("s") or 0)], "plain")
-        head = [c.find("m:is/m:t", NS).text for c in sheet.find("m:sheetData", NS)[0]]
-        top = {head[col_index(c.get("r"))]: c for c in sheet.find("m:sheetData", NS)[1]}
+        head = [c.find("m:is/m:t", NS).text for c in sheet.find("m:sheetData", NS)[1]]
+        top = {head[col_index(c.get("r"))]: c for c in sheet.find("m:sheetData", NS)[2]}
         self.assertEqual({k: (float(top[k].find("m:v", NS).text), shown(top[k])) for k in ("Domain", "Travel", "Connection")},
                          {"Domain": (6, "+0;-0;0"), "Travel": (-4, "+0;-0;0"), "Connection": (8, "+0;-0;0")})
         self.assertEqual((shown(top["Fit"]), shown(top["Total"])), ("plain", "plain"))
@@ -233,10 +233,24 @@ class Groups(Base):
         _, ranked, band, out = self.split()
         self.assertNotIn("Arcadia Fleet", [r["Company"] for r in ranked])
         gone = next(r for r in out if r["Company"] == "Arcadia Fleet")
-        self.assertEqual((gone["Total"], gone["Tier"]), ("", "X"))
+        # It keeps the score it had (remove_job.py stores it), shown part by part, and sorts by it among the jobs out.
+        self.assertEqual((gone["Total"], gone["Tier"], gone["Fit"], gone["Domain"]), (86, "X", 80, 6))
+        self.assertEqual((gone["Workplace"], gone["Location"], gone["Pay"]), ("Remote", "United States", "$165K-$195K"))
         self.assertIn("no longer accepting", gone["Other reason out"])
-        self.assertEqual([r["Total"] for r in out], [70, 66, "", ""])  # no score: below the scored ones
+        self.assertIn("score as it stood when removed", gone["Notes"])
+        self.assertEqual([r["Total"] for r in out], [86, 70, 66, ""])
         self.assertIn("DISQUALIFIED (4)", band["Company"])
+        self.assertIn("3 with a score", band["Company"])
+
+    def test_a_job_removed_before_scores_were_kept_is_listed_with_no_score(self):
+        self.ok("build_report.py", "--data", self.data, "--round", "2")
+        self.ok("remove_job.py", "9100000009", "--reason", "closed", "--data", self.data)
+        edit_json(self.data / "6-system/removed.json", lambda t: [x.pop("last_review", None) for x in t])
+        self.build()
+        _, _, _, out = self.split()
+        gone = next(r for r in out if r["Company"] == "Arcadia Fleet")
+        self.assertEqual((gone["Total"], gone["Tier"], gone["Fit"]), ("", "X", ""))
+        self.assertEqual([r["Total"] for r in out], [70, 66, "", ""])  # no score: below the scored ones
 
     def test_a_job_removed_in_an_earlier_round_is_not_listed(self):
         self.build()

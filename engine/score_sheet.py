@@ -9,11 +9,14 @@ Run it after build_report.py for the same round: the sheet shows the report's ow
 if a review changed since the report copied it.
 
 The workbook has three sheets:
-  Scores      one row per saved job: company, job, workplace, location, pay, total, tier, then the parts of the
-              total (the fit judgment, each scoring rule's points, the connection bonus), then the reasons a job is
-              out (blocklist entry, dealbreaker, other reason). Fit and Total carry no sign; points a rule adds to
-              the fit show a plus (+6), points it takes away a minus (-4). Highest total first; a titled row
-              separates the jobs that are out, which are sorted the same way (those with no score last).
+  Scores      one row per saved job: company, job, workplace, location, pay, total, tier and fit; then what moved
+              the fit, when the review records it ('fit_parts': a start value, requirements match, level and scope,
+              each positive and negative from the criteria, gaps); then what each scoring rule added to the fit
+              (domain, travel, the connection bonus, each scored negative); then the reasons a job is out
+              (blocklist entry, dealbreaker, other reason). A first heading row names each group of columns. Fit
+              and Total carry no sign; points added show a plus (+6), points taken away a minus (-4). Highest
+              total first; a titled row separates the jobs that are out, sorted the same way (no score last). A
+              job removed during the round is listed there with the score remove_job.py kept for it.
   Triage DQs  the round's search cards that were ruled out at triage, from the card alone: never read in full, so
               never scored. Each with its reason, and the blocklist entry when that was it.
   Key         what each column means and what each rule is worth.
@@ -41,6 +44,8 @@ from paths import (YMD, DataFileError, Paths, blocked_by, blocklist, case_by_cas
 RANKED = ("A", "B", "C", "D")
 FIXED = ["Company", "Job", "Workplace", "Location", "Pay", "Total", "Tier", "Fit"]
 DOMAIN, TRAVEL, CONNECTION, OTHER, OTHER_WHAT = "Domain", "Travel", "Connection", "Other adjustments", "Other (what)"
+START, REQS, LEVEL = "Start", "Requirements match", "Level and scope"
+GAPS, GAPS_WHAT, FIT_OTHER, FIT_OTHER_WHAT = "Gaps", "Gaps (what)", "Other fit parts", "Other fit parts (what)"
 DQ = ["Blocklist", "Dealbreaker", "Other reason out"]
 NOTES = "Notes"
 # Words too common in rule wording to tell one rule from another.
@@ -231,15 +236,6 @@ def short_label(value):
     return label if len(label) <= 60 else label[:59].rstrip() + "…"
 
 
-def negatives_of(spec):
-    """The spec's negatives that are in force (not superseded, rejected or retired), in the spec's order."""
-    out = []
-    for r in spec.get("negatives") or []:
-        if isinstance(r, dict) and isinstance(r.get("value"), str) and r.get("status") in ("confirmed", "proposed"):
-            out.append(r)
-    return out
-
-
 def column_for(adj, negatives):
     """The column one adjustment belongs to: (heading, the spec negative it matched or None)."""
     if isinstance(adj.get("rule"), str) and adj["rule"].strip():
@@ -290,13 +286,87 @@ def blocklist_text(company, blocked, kept=False):
 
 # --------------------------------------------------------------------------------------------------- the rows
 
+def rule_heading(text, rules):
+    """The column heading for a fit part's rule: the spec rule it names (its wording, its heading, or the rule it
+    shares the most words with), otherwise its own wording cut to a heading."""
+    t = str(text).strip()
+    for n in rules:
+        if t.lower() in (n["value"].strip().lower(), short_label(n["value"]).lower()):
+            return short_label(n["value"])
+    mine, best, hit = words(t), 0, None
+    for n in rules:
+        shared = len(mine & words(n["value"]))
+        if shared > best:
+            best, hit = shared, n
+    return short_label(hit["value"]) if hit is not None and best >= 2 else short_label(t)
+
+
+def rules_of(spec, section):
+    """A section's rules that are in force (not superseded, rejected or retired), in the spec's order."""
+    return [r for r in spec.get(section) or []
+            if isinstance(r, dict) and isinstance(r.get("value"), str) and r.get("status") in ("confirmed", "proposed")]
+
+
+def fill_score(row, r, negatives, positives, used, fit_used, whole_score):
+    """Put one review's numbers on a row: total, tier, fit, what moved the fit, and what each rule added."""
+    row["tier"], row["fit"], row["total"] = r.get("tier") or "", r.get("fit"), r.get("total")
+    net = r.get("network_bonus") or 0
+    row["connection"] = net or None
+    for a in r.get("adjustments") or []:
+        if not isinstance(a, dict) or not isinstance(a.get("points"), (int, float)):
+            continue
+        head, _ = column_for(a, negatives)
+        row["points"][head] = row["points"].get(head, 0) + a["points"]
+        if head == OTHER:
+            row["other"].append(f"{a['points']:+g}: {a.get('reason')}")
+        elif head not in (DOMAIN, TRAVEL) and head not in used:
+            used.append(head)
+    parts = [x for x in r.get("fit_parts") or [] if isinstance(x, dict) and isinstance(x.get("points"), (int, float))]
+    for x in parts:
+        kind, pts = x.get("kind"), x["points"]
+        if kind == "start":
+            head = START
+        elif kind == "requirements":
+            head = REQS
+        elif kind == "level":
+            head = LEVEL
+        elif kind in ("positive", "negative"):
+            head = rule_heading(x.get("rule"), positives if kind == "positive" else negatives)
+            if (kind, head) not in fit_used:
+                fit_used.append((kind, head))
+        elif kind == "gap":
+            head = GAPS
+            row["gaps"].append(f"{pts:+g}: {x.get('what')}")
+        else:
+            head = FIT_OTHER
+            row["fit_other"].append(f"{pts:+g}: {x.get('what')}")
+        row["parts"][head] = row["parts"].get(head, 0) + pts
+    row["has_parts"] = bool(parts)
+    if isinstance(row["fit"], (int, float)) and isinstance(row["total"], (int, float)):
+        added = row["fit"] + net + sum(row["points"].values())
+        if whole_score(added) != row["total"] and not r.get("total_from"):
+            row["notes"].append(f"the parts add up to {added:g}, the report shows {row['total']:g}")
+    if parts and isinstance(row["fit"], (int, float)) and abs(sum(row["parts"].values()) - row["fit"]) > 0.005:
+        row["notes"].append(f"the fit's parts add up to {sum(row['parts'].values()):g}, the fit is {row['fit']:g}")
+    listed = r.get("dealbreakers")
+    listed = listed if isinstance(listed, list) else [listed] if listed else []
+    row["dealbreaker"] = "; ".join(str(d) for d in listed if d)
+
+
+def new_row(job_id, company, title, url="", workplace="", location="", pay=""):
+    return {"company": company or "", "title": title or "", "url": url or "", "workplace": workplace or "",
+            "location": place(location), "pay": pay, "points": {}, "other": [], "parts": {}, "gaps": [],
+            "fit_other": [], "has_parts": False, "notes": [], "total": None, "tier": "", "fit": None,
+            "connection": None, "dealbreaker": "", "reason_out": "", "blocklist": "", "job_id": job_id}
+
+
 def gather(P, rnd):
     """Everything the Scores sheet shows, read and checked before anything is written."""
     from precision import changed_since_copied
     from build_report import whole_score
     spec = read_json(P.spec, {}, expect=dict)
     blocked = blocklist(spec, P.spec)
-    negatives = negatives_of(spec)
+    negatives, positives = rules_of(spec, "negatives"), rules_of(spec, "positives") + rules_of(spec, "qualifiers")
     files = latest_reviews(P, upto=rnd)
     records = [read_job(f) for f in sorted(P.jobs.glob("*.json"))]
     stale = []
@@ -306,7 +376,7 @@ def gather(P, rnd):
         if entry is None and copy is None:
             continue
         if (entry is None or copy is None or not isinstance(entry[0], dict) or copy.get("round") != entry[1]
-                or changed_since_copied(entry[0], copy)):
+                or changed_since_copied(entry[0], copy) or entry[0].get("fit_parts") != copy.get("fit_parts")):
             stale.append(f"{j.get('company') or '?'} - {j.get('title') or '?'} ({j['job_id']})")
     if stale:
         raise DataFileError(
@@ -319,32 +389,19 @@ def gather(P, rnd):
     for n in negatives:
         if isinstance(n.get("points"), (int, float)) and not isinstance(n.get("points"), bool):
             used.append(short_label(n["value"]))
+    fit_used = []  # (kind, heading) of the positives and negatives that moved some job's fit, in first-use order
     rows = []
     for j in records:
         r = j.get("review") if isinstance(j.get("review"), dict) else None
-        row = {"company": j.get("company") or "", "title": j.get("title") or "", "url": j.get("url") or "",
-               "workplace": j.get("workplace") or "", "location": place(j.get("location")),
-               "pay": pay_of((r or {}).get("pay"), j.get("salary"), j.get("pay")), "points": {}, "other": [],
-               "notes": [], "total": None, "tier": "", "fit": None, "connection": None, "dealbreaker": "",
-               "reason_out": "", "job_id": j["job_id"]}
+        row = new_row(j["job_id"], j.get("company"), j.get("title"), j.get("url"), j.get("workplace"),
+                      j.get("location"), pay_of((r or {}).get("pay"), j.get("salary"), j.get("pay")))
         if r is None or r.get("tier") == "?":
             row["group"] = "open"
             row["notes"].append("not reviewed yet" if r is None else "posting incomplete: needs a re-save")
             row["blocklist"] = blocklist_text(row["company"], blocked)
             rows.append(row)
             continue
-        row["tier"], row["fit"], row["total"] = r.get("tier") or "", r.get("fit"), r.get("total")
-        net = r.get("network_bonus") or 0
-        row["connection"] = net or None
-        for a in r.get("adjustments") or []:
-            if not isinstance(a, dict) or not isinstance(a.get("points"), (int, float)):
-                continue
-            head, _ = column_for(a, negatives)
-            row["points"][head] = row["points"].get(head, 0) + a["points"]
-            if head == OTHER:
-                row["other"].append(f"{a['points']:g}: {a.get('reason')}")
-            elif head not in (DOMAIN, TRAVEL) and head not in used:
-                used.append(head)
+        fill_score(row, r, negatives, positives, used, fit_used, whole_score)
         people = [f"{p.get('name')} ({p.get('level')})" for p in r.get("network") or [] if isinstance(p, dict)]
         if people:
             row["notes"].append("connection: " + ", ".join(people))
@@ -353,13 +410,6 @@ def gather(P, rnd):
                 row["notes"].append(f"recommendation {p.get('direction')}: {p.get('name')}")
         if r.get("strength"):
             row["notes"].append(str(r["strength"]))
-        if isinstance(row["fit"], (int, float)) and isinstance(row["total"], (int, float)):
-            parts = row["fit"] + net + sum(row["points"].values())
-            if whole_score(parts) != row["total"]:
-                row["notes"].append(f"the parts add up to {parts:g}, the report shows {row['total']:g}")
-        listed = r.get("dealbreakers")
-        listed = listed if isinstance(listed, list) else [listed] if listed else []
-        row["dealbreaker"] = "; ".join(str(d) for d in listed if d)
         if r.get("tier") == "X":
             row["group"] = "out"
         elif r.get("held"):
@@ -370,7 +420,8 @@ def gather(P, rnd):
         row["blocklist"] = blocklist_text(row["company"], blocked, kept=row["group"] == "ranked")
         rows.append(row)
 
-    # Jobs that arrived in this round and have been removed since: out, with the reason; their score went with them.
+    # Jobs that arrived in this round and have been removed since: out, with the reason, and with the score they
+    # had when remove_job.py kept it (removals made before it kept scores have none).
     import metrics
     current = {r["job_id"] for r in rows}
     per_round, early, first = metrics.saves_by_round(P, metrics.load(P)["rounds"])
@@ -380,14 +431,19 @@ def gather(P, rnd):
         jid = t["job_id"]
         if jid in arrived and jid not in current and jid not in seen:
             seen.add(jid)
-            company = t.get("company") if isinstance(t.get("company"), str) else ""
-            rows.append({"company": company, "title": t.get("title") if isinstance(t.get("title"), str) else "",
-                         "url": "", "workplace": "", "location": "", "pay": "", "points": {}, "other": [],
-                         "notes": [f"removed {t.get('removed')}" if t.get("removed") else "removed"], "total": None,
-                         "tier": "X", "fit": None, "connection": None, "dealbreaker": "", "job_id": jid,
-                         "reason_out": str(t.get("reason") or ""), "group": "out",
-                         "blocklist": blocklist_text(company, blocked)})
-    return spec, negatives, used, rows
+            last = t.get("last_review") if isinstance(t.get("last_review"), dict) else {}
+            text = lambda d, k: d.get(k) if isinstance(d.get(k), str) else ""
+            row = new_row(jid, text(t, "company"), text(t, "title"), text(last, "url"), text(last, "workplace"),
+                          text(last, "location"), pay_of(last.get("pay")))
+            if last:
+                fill_score(row, last, negatives, positives, used, fit_used, whole_score)
+                row["notes"].append("score as it stood when removed")
+            row["tier"], row["group"] = "X", "out"
+            row["reason_out"] = str(t.get("reason") or "")
+            row["notes"].append(f"removed {t.get('removed')}" if t.get("removed") else "removed")
+            row["blocklist"] = blocklist_text(row["company"], blocked)
+            rows.append(row)
+    return spec, negatives, positives, used, fit_used, rows
 
 
 def by_score(rows):
@@ -396,12 +452,21 @@ def by_score(rows):
                                        r["title"].lower(), r["job_id"]))
 
 
-def scores_sheet(rnd, used, rows):
+def scores_sheet(rnd, used, fit_used, rows):
+    # What moved the fit: shown only once some review records it.
+    fit_cols = []
+    if any(r["has_parts"] for r in rows):
+        fit_cols = ([START, REQS, LEVEL] + [h for k, h in fit_used if k == "positive"]
+                    + [h for k, h in fit_used if k == "negative"] + [GAPS, GAPS_WHAT, FIT_OTHER, FIT_OTHER_WHAT])
     rule_cols = [DOMAIN, TRAVEL, CONNECTION] + used + [OTHER, OTHER_WHAT]
-    head = FIXED + rule_cols + DQ + [NOTES]
+    # A rule can move the fit in one job and carry points of its own in another: two columns, told apart.
+    shown = {h: f"{h} (in the fit)" if h in rule_cols else h for h in fit_cols}
+    head = FIXED + [shown[h] for h in fit_cols] + rule_cols + DQ + [NOTES]
     width = {"Company": 26, "Job": 44, "Workplace": 11, "Location": 22, "Pay": 20, "Total": 8, "Tier": 6, "Fit": 7,
-             OTHER_WHAT: 36, "Blocklist": 40, "Dealbreaker": 46, "Other reason out": 46, NOTES: 40}
-    widths = [width.get(h, 16 if h in used else 12) for h in head]
+             OTHER_WHAT: 36, GAPS_WHAT: 40, FIT_OTHER_WHAT: 36, START: 8, "Blocklist": 40, "Dealbreaker": 46,
+             "Other reason out": 46, NOTES: 40}
+    rule_like = set(used) | {shown.get(h, h) for _, h in fit_used}
+    widths = [width.get(h, 16 if h in rule_like else 12) for h in head]
 
     def points(v):
         if v is None or v == 0:
@@ -413,6 +478,15 @@ def scores_sheet(rnd, used, rows):
         job = {"link": r["url"], "text": r["title"]} if r["url"] and r["title"] else (r["title"], WRAP)
         cells = [(r["company"], WRAP), job, r["workplace"], (r["location"], WRAP), (r["pay"], WRAP),
                  (r["total"], NUM_BOLD), (r["tier"], NUM_BOLD), (r["fit"], NUM)]
+        for h in fit_cols:
+            if h == START:
+                cells.append((r["parts"].get(h), NUM))  # where every job starts: a value, not points added
+            elif h == GAPS_WHAT:
+                cells.append(("; ".join(r["gaps"]), WRAP))
+            elif h == FIT_OTHER_WHAT:
+                cells.append(("; ".join(r["fit_other"]), WRAP))
+            else:
+                cells.append(points(r["parts"].get(h)))
         for h in rule_cols:
             if h == CONNECTION:
                 cells.append(points(r["connection"]))
@@ -427,7 +501,20 @@ def scores_sheet(rnd, used, rows):
     ranked = by_score([r for r in rows if r["group"] == "ranked"])
     held = by_score([r for r in rows if r["group"] == "open"])
     out = by_score([r for r in rows if r["group"] == "out"])
-    table, merges = [[(h, HEAD) for h in head]], []
+
+    # Two heading rows: what each group of columns is, then the columns.
+    groups = [("The job", 5), ("Score", 3)]
+    if fit_cols:
+        groups.append(("What moved the Fit (Start and these add up to Fit)", len(fit_cols)))
+    groups += [("Added to the Fit by a rule (Fit and these add up to Total)", len(rule_cols)),
+               ("Why a job is out", len(DQ)), ("", 1)]
+    top, merges, at = [], [], 0
+    for label, span in groups:
+        top += [(label, HEAD)] + [("", HEAD)] * (span - 1)
+        if span > 1:
+            merges.append(f"{col_letter(at)}1:{col_letter(at + span - 1)}1")
+        at += span
+    table = [top, [(h, HEAD) for h in head]]
 
     def band(text):
         table.append([(text, BAND)] + [("", BAND)] * (len(head) - 1))
@@ -441,7 +528,7 @@ def scores_sheet(rnd, used, rows):
     band(f"DISQUALIFIED ({len(out)}): out on a dealbreaker, a blocklist entry or another reason; "
          f"{scored} with a score, highest first" + ("" if out else " (none this round)"))
     table += [line(r) for r in out]
-    return ("Scores", table, widths, (2, 1), merges), len(ranked), len(held), len(out)
+    return ("Scores", table, widths, (2, 2), merges), len(ranked), len(held), len(out)
 
 
 def triage_sheet(P, rnd, blocked):
@@ -469,7 +556,7 @@ def triage_sheet(P, rnd, blocked):
     return ("Triage DQs", table, [26, 44, 11, 22, 18, 40, 50, 10, 30], (2, 1), ()), len(rows)
 
 
-def key_sheet(rnd, spec, negatives, used):
+def key_sheet(rnd, spec, negatives, positives, used, fit_used):
     scoring = spec.get("scoring") if isinstance(spec.get("scoring"), dict) else {}
     rule = lambda k: str((scoring.get(k) or {}).get("rule") or "") if isinstance(scoring.get(k), dict) else ""
     lines = [
@@ -478,13 +565,27 @@ def key_sheet(rnd, spec, negatives, used):
                              f"a plus (+6); points it takes away show a minus (-4). An empty cell means the rule "
                              f"didn't apply to that job."),
         ("Tier", "A from 80, B from 65, C from 50, D below 50, set from the Total. X: out (disqualified)."),
-        ("Fit", "The review's judgment of the whole posting against the profile, 0 to 100, before any rule in the "
-                "columns to its right. One number: what moved it is in the report's write-up of the job (looks "
-                "good, caveats, gaps), not in this sheet."),
+        ("Fit", "The review's judgment of the whole posting against the profile, 0 to 100, before any rule under "
+                "'Added to the Fit by a rule'. When a review records what moved it, the columns under 'What moved "
+                "the Fit' show that, and add up to the Fit; a job reviewed before that was recorded has those cells "
+                "empty, and what moved its fit is in the report's write-up of the job (looks good, caveats, gaps)."),
         (DOMAIN, rule("domain") or "The domain bonus, when the criteria set one."),
         (TRAVEL, rule("travel") or "The travel rule, when the criteria set one."),
         (CONNECTION, rule("network") or "The bonus for a 1st-degree connection at the company; the best one counts."),
     ]
+    fit_heads = {h for _, h in fit_used}
+    if fit_heads:
+        lines += [
+            (START, "The value every job starts from before anything about the posting is weighed."),
+            (REQS, "Points for how far the posting's required qualifications are clearly met."),
+            (LEVEL, "Points for the role's seniority and scope against the target."),
+        ]
+        for rules, kind in ((positives, "positive"), (negatives, "negative")):
+            for n in rules:
+                if (kind, short_label(n["value"])) in fit_used:
+                    lines.append((short_label(n["value"]), f"A {kind} from the criteria that moved the fit: " + n["value"]))
+        lines += [(GAPS, "Points taken off for required items not met; each is named in the next column."),
+                  (FIT_OTHER, "Anything else that moved the fit; its wording is in the next column.")]
     for n in negatives:
         label = short_label(n["value"])
         if label in used:
@@ -496,16 +597,17 @@ def key_sheet(rnd, spec, negatives, used):
         ("Blocklist", "The company-blocklist entry the company matches, with its reason. A case-by-case entry "
                       "doesn't rule a job out by itself."),
         ("Dealbreaker", "The dealbreaker(s) the review lists for the job."),
-        ("Other reason out", "The reason recorded when the job was removed. A removed job's score is not kept."),
-        ("Scored inside Fit", "These criteria move the Fit number and have no column of their own:"),
+        ("Other reason out", "The reason recorded when the job was removed. A removed job shows the score it had "
+                             "at removal when one was kept; jobs removed before scores were kept show none."),
+        ("Inside the Fit", "These criteria move the Fit and have no column in this sheet (none of the jobs listed "
+                           "records them as a part of its fit):"),
     ]
     for n in negatives:
-        if short_label(n["value"]) not in used:
+        if short_label(n["value"]) not in used and short_label(n["value"]) not in fit_heads:
             lines.append(("  negative", n["value"]))
-    for sec in ("positives", "qualifiers"):
-        for p in spec.get(sec) or []:
-            if isinstance(p, dict) and isinstance(p.get("value"), str) and p.get("status") in ("confirmed", "proposed"):
-                lines.append(("  " + sec[:-1], p["value"]))
+    for p in positives:
+        if short_label(p["value"]) not in fit_heads:
+            lines.append(("  positive", p["value"]))
     table = [[("Column", HEAD), ("What it shows", HEAD)]] + [[(a, KEY_HEAD), (b, WRAP)] for a, b in lines]
     return ("Key", table, [28, 120], (0, 1), ())
 
@@ -534,12 +636,12 @@ def main():
     if not (isinstance(date, str) and YMD.fullmatch(date) and to_date(date)):
         raise SystemExit(f"No usable review file for round {args.round}: {P.reviews / f'{name}.json'} needs a 'date' "
                          f"written YYYY-MM-DD (it names the sheet). Nothing was written.")
-    spec, negatives, used, rows = gather(P, args.round)
-    scores, ranked, held, out = scores_sheet(args.round, used, rows)
+    spec, negatives, positives, used, fit_used, rows = gather(P, args.round)
+    scores, ranked, held, out = scores_sheet(args.round, used, fit_used, rows)
     triage, cards = triage_sheet(P, args.round, blocklist(spec, P.spec))
     path = P.reports / f"{date}-{name}-scores.xlsx"
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_xlsx(path, [scores, triage, key_sheet(args.round, spec, negatives, used)])
+    write_xlsx(path, [scores, triage, key_sheet(args.round, spec, negatives, positives, used, fit_used)])
     print(f"Wrote {path}  ({ranked} ranked, {held} not on the list yet, {out} disqualified; "
           f"{cards} search cards ruled out at triage)")
     archive_earlier(P, args.round)

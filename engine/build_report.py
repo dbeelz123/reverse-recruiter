@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from paths import (PLAIN_BONUS, YMD, Paths, company_key, location_rule, plain_bonus, read_job, round_number, blocked_by, blocklist, case_by_case, latest_reviews,
-                   read_json, review_score_problems, to_date, write_json)
+                   fit_parts_setting, read_json, review_score_problems, to_date, write_json)
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,13 +71,26 @@ def load(p: Path, default=None):
     return read_json(p, default)
 
 
-def check_review(path, jid, r, plain=PLAIN_BONUS):
-    """Stop with the file, job and field when a review entry is malformed, instead of a KeyError mid-report."""
+def check_review(path, jid, r, plain=PLAIN_BONUS, parts=None):
+    """Stop with the file, job and field when a review entry is malformed, instead of a KeyError mid-report.
+    `parts` is the criteria's fit-parts setting (paths.fit_parts_setting): from its round on, a scored review must
+    say what moved its fit, starting from the value the criteria set."""
     problems = []
     if not isinstance(r, dict):
         problems.append("the entry isn't an object")
     else:
         problems += review_score_problems(r, plain)
+        if parts and r.get("fit") is not None:
+            m = re.fullmatch(r"round-(\d+)\.json", Path(path).name)
+            has = isinstance(r.get("fit_parts"), list) and r["fit_parts"]
+            if parts["from_round"] is not None and m and int(m.group(1)) >= parts["from_round"] and not has:
+                problems.append(f"'fit_parts' is missing: from round {parts['from_round']} every scored review "
+                                f"records what moved its fit (spec.json -> scoring.fit_parts; review-rubric.md)")
+            start = [x.get("points") for x in r.get("fit_parts") or []
+                     if isinstance(x, dict) and x.get("kind") == "start"]
+            if has and parts["start"] is not None and start and start[0] != parts["start"]:
+                problems.append(f"fit_parts starts from {start[0]!r}; the criteria set the start at "
+                                f"{parts['start']:g} (spec.json -> scoring.fit_parts.start)")
         if r.get("tier") not in TIER_ORDER:
             problems.append(f"'tier' must be one of {', '.join(TIER_ORDER)}")
         if not isinstance(r.get("summary", ""), str):
@@ -137,7 +150,9 @@ def main():
     # earlier round's entry reaches the job records and this report.
     spec = read_json(P.spec, {}, expect=dict)
     plain = plain_bonus(spec)
-    all_reviews = latest_reviews(P, upto=args.round, check=lambda f, jid, r: check_review(f, jid, r, plain))
+    parts_rule = fit_parts_setting(spec)
+    all_reviews = latest_reviews(P, upto=args.round,
+                                 check=lambda f, jid, r: check_review(f, jid, r, plain, parts_rule))
     import recommendations
     recs = recommendations.load(P)  # connections with a LinkedIn recommendation either way score higher
     import connections

@@ -19,7 +19,21 @@ Output: one entry in `reviews/round-NN.json` (fields below).
 8. If the description is collapsed or cut off, don't guess: `tier: "?"`, `fit: null`, ask for a re-save.
 9. **Eligibility and regulated-environment requirements** (set 2026-11-17): the candidate's baseline is in `spec.json` → `eligibility_baseline`. List **every** requirement beyond that in `eligibility`, quoting the posting, even when it isn't a dealbreaker: U.S.-person / citizenship-only / ITAR or EAR export control, clearance or public trust (already a dealbreaker), background, credit or fingerprint checks, drug screening, licensing or certification, residency or on-shore-only, data-sovereignty, FedRAMP/CMMC/HIPAA/GxP/SOX-type compliance ownership, and "regulated industry" language that implies these (e.g. "industries where security, governance, and data sovereignty are non-negotiable"). Say for each whether it is a requirement of the person or a property of the product/customers. The candidate decides the impact; apply spec rules only where one already exists (clearance → dealbreaker; drug screening → negative).
 
+10. **Score a job that is out, too.** A job you read in full gets a `fit` even when a dealbreaker applies (`tier: "X"`): the user may want to weigh a high-scoring job against the rule that excluded it, and the score sheet lists the jobs that are out by score. Leave `fit: null` only when the posting wasn't read in full (cut off, or a blocklisted company whose posting needs no read).
+
+## Fit parts (what moved the fit)
+Record how the `fit` was arrived at in `fit_parts`, so the user can see and challenge each piece. It is required from the round named in `spec.json` → `scoring.fit_parts.from_round`; before that, and without that setting, it is optional. A list of `{kind, points}`; the points **must add up to the fit** (the report and the re-screen stop when they don't):
+- `{"kind": "start", "points": <scoring.fit_parts.start>}`: exactly one. Every job starts from the same value ("a plausible match, nothing known yet").
+- `{"kind": "requirements", "points": ±n, "why": "..."}`: how far the posting's **required** qualifications are clearly met by `profile.json`.
+- `{"kind": "level", "points": ±n, "why": "..."}`: seniority and scope against the target roles.
+- `{"kind": "positive", "rule": "<the positive's or qualifier's wording in spec.json>", "points": n}`: one per positive that applies.
+- `{"kind": "negative", "rule": "<the negative's wording in spec.json>", "points": -n}`: one per negative that applies **and has no `points` of its own**. A negative with `points`, and every rule under `scoring` (domain, travel), goes in `adjustments`, never here: it would count twice.
+- `{"kind": "gap", "what": "<the item, and whether it is required or preferred>", "points": -n}`: one per unmet requirement that cost points.
+- `{"kind": "other", "what": "...", "points": ±n}`: anything else that moved the fit; use it rarely, and say what.
+Where `spec.json` gives a rule a value or range for its fit points, use it; where it doesn't yet, use your judgment and keep it consistent across jobs, because the user sets the values from what they see in the score sheet. Decide the parts first and add them up to get the fit; don't pick a fit and back into the parts.
+
 ## Output fields
+- `fit_parts`: see "Fit parts" above
 - `fit` (0-100 or null), `network_bonus` (0 or 8; the report sets the final points from the connection's level, rule 5), `tier` (A ≥80, B 65-79, C 50-64, D <50, X excluded, ? incomplete)
 - `summary`: one or two sentences, plain language
 - `positives`, `caveats` ("looks good, but…"), `dealbreakers`, `gaps`

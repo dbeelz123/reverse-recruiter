@@ -10,7 +10,8 @@ Deletes:  jobs/<id>.json, its entries in reviews/*.json and ledger.json, and its
           1-inbox/job-pdfs/. A source file anywhere else, or one that now belongs to another job, is left alone
           and listed.
 Keeps:    a tombstone in removed.json (job ID, company, title, date, reason, plus the job's application steps and
-          interview rounds when it had any, so the outcome funnel and `interviews.py lessons` keep them) so a later re-save,
+          interview rounds when it had any, so the outcome funnel and `interviews.py lessons` keep them, and the
+          score it had as "last_review", which score_sheet.py lists for jobs that are out) so a later re-save,
           a discovered duplicate or a search-results card (engine/triaged.py) is recognized instead of re-reviewed. Skip with --no-tombstone.
 Reports, spec evidence, skills-gap entries and calibration questions that mention the job are cleaned
 by the judgment step and the next build_report.py run.
@@ -18,6 +19,7 @@ by the judgment step and the next build_report.py run.
 import argparse
 import datetime as dt
 import json
+import math
 from pathlib import Path
 
 import re
@@ -145,6 +147,29 @@ def main():
 
     for jid in args.job_ids:  # every record of the batch is checked before the first job is removed
         source_files(read_json(P.jobs / f"{jid}.json", {}, expect=dict), P.jobs / f"{jid}.json")
+
+    def last_review(rec, jid):
+        """The job's score as it stood, kept in the tombstone: removing a job deletes its review, and with it how
+        the job had scored, which the score sheet (score_sheet.py) lists for jobs that are out. Taken from the
+        record's copy (the report's own numbers, connection level included); for a job removed before any report
+        copied its review, from the review file, with the total added up from the review's own figures."""
+        copy = rec.get("review") if isinstance(rec.get("review"), dict) else None
+        entry = reviews[jid][0] if jid in reviews and isinstance(reviews[jid][0], dict) else None
+        r = copy or entry
+        if r is None:
+            return None
+        kept = {k: r[k] for k in ("fit", "total", "tier", "network_bonus", "adjustments", "fit_parts", "dealbreakers",
+                                  "pay", "round") if r.get(k) is not None}
+        if "total" not in kept and is_score(r.get("fit")):
+            adj = [a["points"] for a in r.get("adjustments") or [] if isinstance(a, dict) and is_score(a.get("points"))]
+            bonus = r.get("network_bonus") if is_score(r.get("network_bonus")) else 0
+            kept.update(total=math.floor(r["fit"] + sum(adj) + bonus + 0.5), total_from="the review file")
+        if copy is None and jid in reviews:
+            kept.setdefault("round", reviews[jid][1])
+        for k in ("workplace", "location", "url"):
+            if isinstance(rec.get(k), str) and rec[k]:
+                kept[k] = rec[k]
+        return kept or None
     for jid in args.job_ids:
         done = []
         rec_p = P.jobs / f"{jid}.json"
@@ -152,6 +177,7 @@ def main():
         rec = read_json(rec_p, {}, expect=dict)  # a damaged record stops here, before anything has changed
         company, title, pipeline = rec.get("company"), rec.get("title"), rec.get("pipeline")
         interviews = rec.get("interviews") if isinstance(rec.get("interviews"), list) else None
+        scored = last_review(rec, jid)
         if rec:
             label = f"{company} - {title} ({jid})"
         # Only files inside the saved-PDF inbox are ever deleted; anything else in source_files is left alone.
@@ -177,6 +203,8 @@ def main():
                 tomb["pipeline"] = pipeline
             if interviews:  # and the interview record: `interviews.py lessons` reads debriefs of removed jobs too
                 tomb["interviews"] = interviews
+            if scored:
+                tomb["last_review"] = scored
             tombs.append(tomb)
             write_json(tomb_p, tombs)
         elif not args.no_tombstone and rec:
@@ -196,6 +224,8 @@ def main():
                 prior["pipeline"] = pipeline
             if interviews:
                 prior["interviews"] = merged_rounds(prior.get("interviews"), interviews)
+            if scored:  # the score of the save now being removed; an earlier removal's is kept when this has none
+                prior["last_review"] = scored
             if json.dumps(prior, sort_keys=True) != before:
                 write_json(tomb_p, tombs)
                 done.append("tombstone updated (removed before)")

@@ -505,7 +505,59 @@ def review_score_problems(r, plain=PLAIN_BONUS):
     if not isinstance(adj, list) or not all(isinstance(a, dict) and is_score(a.get("points"))
                                             and isinstance(a.get("reason"), str) and a["reason"].strip() for a in adj):
         problems.append("'adjustments' must be a list of {reason, points}: reason as text, points a number")
+    problems += fit_parts_problems(r)
     return problems
+
+
+FIT_PART_KINDS = ("start", "requirements", "level", "positive", "negative", "gap", "other")
+
+
+def fit_parts_problems(r):
+    """What's wrong with a review's 'fit_parts' (empty when nothing is, or when it has none): the record of what
+    moved the fit (review-rubric.md -> Fit parts). A list of {kind, points}: one "start", then what was added or
+    taken away. A "positive" or "negative" names its spec rule in 'rule'; a "gap" or "other" says what in 'what'.
+    The points add up to the fit: a breakdown that doesn't is worse than none, because the sheet would show parts
+    of a number that isn't the one being ranked."""
+    parts = r.get("fit_parts")
+    if parts is None:
+        return []
+    if not isinstance(parts, list) or not all(isinstance(x, dict) for x in parts):
+        return ["'fit_parts' must be a list of {kind, points} objects"]
+    if not parts:
+        return []
+    problems = []
+    for i, x in enumerate(parts, 1):
+        kind = x.get("kind")
+        if kind not in FIT_PART_KINDS:
+            problems.append(f"fit_parts[{i}]: 'kind' must be one of {', '.join(FIT_PART_KINDS)}, not {kind!r}")
+            continue
+        if not is_score(x.get("points")):
+            problems.append(f"fit_parts[{i}] ({kind}): 'points' must be a number, not {x.get('points')!r}")
+        need = "rule" if kind in ("positive", "negative") else "what" if kind in ("gap", "other") else None
+        if need and not (isinstance(x.get(need), str) and x[need].strip()):
+            problems.append(f"fit_parts[{i}] ({kind}): needs '{need}' as text"
+                            + (" (the rule's wording in spec.json)" if need == "rule" else ""))
+    if sum(1 for x in parts if x.get("kind") == "start") != 1:
+        problems.append("fit_parts needs exactly one part of kind \"start\" (the value every job starts from)")
+    fit = r.get("fit")
+    if fit is None:
+        problems.append("fit_parts goes with a 'fit': a job with no fit has no parts")
+    elif is_score(fit) and not problems:
+        total = sum(x["points"] for x in parts)
+        if abs(total - fit) > 0.005:
+            problems.append(f"fit_parts add up to {total:g}, but 'fit' is {fit:g}: they must be equal")
+    return problems
+
+
+def fit_parts_setting(spec):
+    """spec.json -> scoring.fit_parts when it is in force: {"start": the value every job starts from, "from_round":
+    the first round whose reviews must carry fit_parts}; None when the criteria don't ask for a breakdown."""
+    s = (spec.get("scoring") or {}).get("fit_parts") if isinstance(spec, dict) else None
+    if not isinstance(s, dict) or s.get("status") in ("rejected", "superseded", "retired"):
+        return None
+    first = s.get("from_round")
+    return {"start": s["start"] if is_score(s.get("start")) else None,
+            "from_round": first if isinstance(first, int) and not isinstance(first, bool) else None}
 
 
 def write_json(path, obj, indent=2, ensure_ascii=False, newline=False):
