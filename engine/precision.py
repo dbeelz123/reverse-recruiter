@@ -40,18 +40,30 @@ def label(x):
     return "possible" if s == "hedge" else f"{'likely' if s == 'firm' else 'lean'} {'keep' if d == 'keep' else 'DQ'}"
 
 
+def changed_since_copied(entry, copy):
+    """Has the review file's entry been edited since build_report.py copied it into the job record? Compared on what
+    a re-screen or a re-score changes and the report copies untouched: the fit, the adjustments, the dealbreakers,
+    held, and whether the job is excluded (tier X or ?). The tier letter itself and the connection bonus are set by
+    the report, so they differ without any edit."""
+    out = lambda r: r.get("tier") in ("X", "?")
+    return (any(entry.get(k) != copy.get(k) for k in ("fit", "adjustments", "dealbreakers", "held"))
+            or out(entry) != out(copy))
+
+
 def outcome(x, jobs, tombs, reviews):
     jid = x.get("job_id")
     if jid in jobs:
-        # The job record's copy carries the tier build_report.py computed (connection levels included), so it wins
-        # when it is there. This report runs before build_report.py in a round, though, and only the report copies
-        # a round's reviews into the records: a job with no copy yet, or with a review from a later round than its
-        # copy, takes the tier from the review files.
+        # Deliberate: the job record's copy carries the tier build_report.py computed (connection levels included),
+        # so it wins when it is there and current. This report runs before build_report.py in a round, though, and
+        # only the report copies a round's reviews into the records: a job with no copy yet, with a review from a
+        # later round than its copy, or whose entry was edited after it was copied (a re-screen setting tier X, a
+        # re-score in the same round) takes the tier from the review files.
         review = jobs[jid].get("review") if isinstance(jobs[jid].get("review"), dict) else None
         if jid in reviews:
             entry, rnd = reviews[jid]
             copied = (review or {}).get("round")
-            if review is None or (isinstance(copied, int) and rnd > copied):
+            if (review is None or (isinstance(copied, int) and rnd > copied)
+                    or (isinstance(entry, dict) and changed_since_copied(entry, review))):
                 review = entry if isinstance(entry, dict) else None
         return (review or {}).get("tier") or "not reviewed"
     if jid in tombs:

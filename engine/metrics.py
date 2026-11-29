@@ -325,6 +325,11 @@ def record(P, rnd):
             return m
         print(f"Round {rnd} is recorded after a later round: jobs saved since the round before it stay with the "
               f"rounds that recorded them, so this round adds no saved jobs.")
+        # The ranked list as it stood when this round ended isn't kept anywhere, so its count can't be exact:
+        # today's is written and marked (the table prints it with "≈"), never passed off as the round's own.
+        print(f"Its {LABELS[3].lower()} count is today's list ({ranked}), shown with '≈': the list as it stood at "
+              f"the end of round {rnd} isn't recorded. If the figure is known, set this round's ranked_end in "
+              f"{P.metrics.name} by hand.")
         ids = set(earlier_ids)
     # Every ID an earlier round kept, not just the latest earlier snapshot: an ID that dropped out of one snapshot
     # (or rounds listed out of order in a hand-edited file) must not come back as a new save, as in the funnel.
@@ -362,6 +367,8 @@ def record(P, rnd):
                   # triage mode (docs/how-it-works.md -> Triage modes)
                   "mode": entry["mode"] if again and entry.get("mode") else mode_now.get("mode", "catch-up"),
                   "pdfs_new": pdfs_new, "ranked_end": ranked, "job_ids": sorted(ids)})
+    if late:
+        entry["ranked_approx"] = True
     # File-time events (capture, export): replace earlier file-time events so re-recording doesn't double them.
     ev = [e for e in entry.get("events", []) if not (e.get("note") or "").startswith("file time:")]
     entry["events"] = sorted(ev + (file_events(P, rnd, new_ids) if prev_ids else []), key=lambda e: e["t"])
