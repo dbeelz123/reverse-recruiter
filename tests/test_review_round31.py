@@ -185,8 +185,7 @@ class Interviews(SampleCase):
             {"round": None, "status": "done", "date": self.D1, "debrief": {"lessons": ["Kept"]}}]))
         out = self.iv("schedule", "--round", "None", "--date", self.D3)  # not "already took place": another round
         self.assertIn("no number", out)
-        out = self.debrief("Dana", self.D3, rnd="None")
-        self.assertIn("no number", out)
+        self.debrief("Dana", self.D3, rnd="None")  # the round is there now: nothing is added, no note
         rounds = self.rounds()
         self.assertEqual([r["round"] for r in rounds], [None, "None"])
         self.assertEqual(rounds[0]["debrief"], {"lessons": ["Kept"]})

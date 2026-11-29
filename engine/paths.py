@@ -213,6 +213,10 @@ def blocklist(spec, path):
         # An unreadable 'value' is fine beside an alias that can be read (the entry matches by the alias); an
         # unreadable alias never is.
         names = blocklist_names(b)
+        notes = [a for a in al or [] if only_notes(a)]
+        if notes:  # compared as the note's own words, it would block companies that carry them
+            raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the alias {notes[0]!r} is only a note "
+                                f"in parentheses, not a name. Write the company's name there, or take it out.")
         dead = [a for a in al or [] if not norm_name(a)]
         usable = any(norm_name(n) for n in names) or b["value"].strip().lower().startswith("companies ")
         if dead or not usable:
@@ -223,14 +227,17 @@ def blocklist(spec, path):
                                 f"Names are compared by their Latin letters and digits: write the name that way "
                                 f"as the 'value', or add it under 'aliases'.")
         # A name partly in another script is compared by its Latin part alone ("<name> Search" reads as "search",
-        # "<name> LLC" as "llc"), which matches other companies and not reliably its own. A Latin letter the
-        # comparison drops ("Ø") is no fault by itself: the same name on a listing loses it too, and what is left
-        # still tells the company apart, unless only legal words are left.
+        # "<name> LLC" as "llc"), which matches other companies and not reliably its own; so is a name of which
+        # the comparison drops a whole word ("Ø Search"). A Latin letter dropped inside a word ("Ørsted") is no
+        # fault: the same name on a listing loses it too, and the word left still tells the company apart. Marks
+        # that are no letter of any script (the okina in "Hawaiʻi", an apostrophe written as a modifier letter)
+        # are dropped like punctuation and never count.
         for n in names:
             left = norm_name(n).split()
-            dropped = [ch for ch in n if ch.isalnum() and not norm_name(ch)]
+            dropped = [ch for ch in n if ch.isalnum() and not norm_name(ch) and unicodedata.category(ch) != "Lm"]
             foreign = [ch for ch in dropped if not unicodedata.name(ch, "").startswith("LATIN ")]
-            if left and (foreign or (dropped and all(w in LEGAL_SUFFIXES or w in ("the", "and") for w in left))):
+            lost_word = any(any(ch in dropped for ch in word) and not norm_name(word) for word in n.split())
+            if left and (foreign or lost_word):
                 raise DataFileError(f"Malformed {path}: company_blocklist[{i}]: the name {n!r} is compared as "
                                     f"{' '.join(left)!r}, because names are compared by their Latin letters and "
                                     f"digits, and that would match other companies. Write the company's name in "
@@ -322,14 +329,23 @@ def norm_name(s):
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
+def only_notes(text):
+    """True when a blocklist value or alias is nothing but notes in parentheses: one ("(defense arm)"), several
+    ("(defense arm) (see note)") or one inside another, with no letter or digit outside them. "(ISC)2" is not:
+    a digit stands outside the parentheses."""
+    rest, before = str(text), None
+    while "(" in str(text) and rest != before:
+        before, rest = rest, re.sub(r"\([^()]*\)", " ", rest)
+    return "(" in str(text) and not any(ch.isalnum() for ch in rest)
+
+
 def blocklist_names(entry):
     """The names one blocklist entry matches: the value's text before ' (' plus any 'aliases'. Category entries
-    (values starting 'Companies ...', e.g. 'Companies owned by ...') match only through their aliases. A value that
-    is one note in parentheses and nothing else gives no name, with or without a space before it; a name that
-    merely starts with a parenthesis ("(ISC)2") is a name."""
+    (values starting 'Companies ...', e.g. 'Companies owned by ...') match only through their aliases. A value made
+    only of notes in parentheses gives no name (only_notes); a name that merely starts with a parenthesis
+    ("(ISC)2") is a name."""
     v = entry["value"]
-    note = re.fullmatch(r"\([^()]*\)", v.strip())
-    names = [] if v.lower().startswith("companies ") or note else [v.strip().split(" (")[0].strip()]
+    names = [] if v.lower().startswith("companies ") or only_notes(v) else [v.strip().split(" (")[0].strip()]
     names += [a for a in entry.get("aliases") or [] if isinstance(a, str) and a.strip()]
     return [n for n in names if n]
 

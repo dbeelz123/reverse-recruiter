@@ -106,14 +106,17 @@ def find_round(job, rnd, create=False):
         sys.exit(f"{short(job)}: \"interviews\" on the job record ({job.get('job_id')}.json) is not a list of "
                  f"rounds. Put it right by hand first; nothing was changed.")
     note = no_number_note(job)
+    if not str(rnd).strip():  # never a round of its own, and never one of the rounds with no number
+        sys.exit(f"{short(job)}: --round is blank: give the round's number. Nothing was changed."
+                 + (f" {note}" if note else ""))
     # A round with no number is not round "None": it is never the one typed.
     found = next((iv for iv in rounds_of(job) if numbered(iv) and str(iv["round"]) == str(rnd)), None)
-    if found is None and (not create or not str(rnd).strip()):
-        sys.exit(f"No round {rnd} recorded for {job['company']}; schedule it first." + (f" {note}" if note else ""))
-    if note and create:  # schedule and debrief write a round: the user may have meant one of those
-        print(f"Note: {note}")
     if found is not None:
         return found
+    if not create:
+        sys.exit(f"No round {rnd} recorded for {job['company']}; schedule it first." + (f" {note}" if note else ""))
+    if note:  # schedule and debrief are about to add a round: the user may have meant one of those
+        print(f"Note: {note}")
     iv = {"round": str(rnd), "date": None, "status": "scheduled"}
     job.setdefault("interviews", [])
     if job["interviews"] is None:
@@ -245,6 +248,9 @@ def schedule(P, job, a):
 
 def debrief(P, job, a):
     # Everything is checked before the round is touched.
+    if a.date == "unknown":  # iso_date lets it through for `schedule`; a debrief records the day it was held
+        sys.exit(f"{short(job)}: --date unknown is not a day the round was held: give the date (YYYY-MM-DD), or "
+                 f"leave --date out. Nothing was changed.")
     data = read_json(Path(a.file), expect=dict)
     unknown = set(data) - set(DEBRIEF_KEYS)
     if unknown:
@@ -291,6 +297,7 @@ def debrief(P, job, a):
     if not iv.get("date"):
         iv["date"] = a.date
     to = data.get("thank_you_to")
+    notes = []
     if to is not None:
         old = iv.get("thank_you") if isinstance(iv.get("thank_you"), dict) else {}  # hand-edited into text: none
         when = day(iv["date"]) or dt.date.today()
@@ -298,6 +305,18 @@ def debrief(P, job, a):
         due = old.get("due") if day(old.get("due")) else (when + dt.timedelta(days=1)).isoformat()
         # Everyone the round's debrief names, so a second debrief that adds a name doesn't drop the first.
         iv["thank_you"] = {"to": db.get("thank_you_to", to), "due": due, "sent": old.get("sent")}
+        # Said when a repeated debrief changes who the note goes to: it can add a name, never correct or remove
+        # one, and a name added after the note was marked as sent would otherwise ride on that mark unseen.
+        before_names = texts(old.get("to"))
+        added = [x for x in texts(to) if x not in before_names]
+        if before_names and added:
+            notes.append(f"Round {a.round}'s thank-you now goes to {', '.join(texts(iv['thank_you']['to']))}: a "
+                         f"debrief adds names and never takes one out. To correct or remove a name, edit "
+                         f"\"thank_you\" and \"debrief\" on the job record ({job.get('job_id')}.json) by hand.")
+        if before_names and added and old.get("sent"):  # not a note marked before its first debrief
+            notes.append(f"Note: that thank-you is already marked as sent ({old['sent']}), and "
+                         f"{', '.join(added)} came after it. If a note to them is still to send, run `sent "
+                         f"--round {a.round} --unmark`, and `sent` again once it has gone.")
     pl = job.setdefault("pipeline", {"events": []})
     pl["stage"] = (f"round {a.round} done" + (f" {iv['date']}" if iv.get("date") else "")
                    + (f"; next: {data['next']}" if data.get("next") else ""))
@@ -305,6 +324,8 @@ def debrief(P, job, a):
     save(P, job)
     print(f"{short(job)}: round {a.round} debriefed ({len(texts(db.get('asked')))} questions, "
           f"{len(texts(db.get('lessons')))} lessons)" + (f"; thank-you due {iv['thank_you']['due']}" if to else ""))
+    for line in notes:
+        print(line)
 
 
 def sent(P, job, a):
@@ -430,8 +451,10 @@ def lessons(P):
         db = iv["debrief"]
         print(f"## {short(j)}: round {num(iv)} ({iv.get('date') or 'date ?'})")
         for k, label in (("how", "How it went"), ("signals", "Signals")):
-            if db.get(k):  # one text; a list written there by hand reads as its text items
-                print(f"- {label}: {'; '.join(texts(db[k])) if isinstance(db[k], list) else db[k]}")
+            # One text; a list written there by hand reads as its text items, and is left out when it has none.
+            said = "; ".join(texts(db[k])) if isinstance(db.get(k), list) else db.get(k)
+            if said:
+                print(f"- {label}: {said}")
         for k, label in (("landed", "Landed"), ("missed", "Missed"), ("lessons", "Lesson")):
             for x in texts(db.get(k)):
                 print(f"- {label}: {x}")
@@ -472,7 +495,10 @@ def main():
     d = sub.add_parser("debrief")
     d.add_argument("job")
     d.add_argument("--round", required=True)
-    d.add_argument("--file", required=True, help="debrief JSON (write it in the session scratchpad)")
+    d.add_argument("--file", required=True,
+                   help="debrief JSON (write it in the session scratchpad). A repeated debrief adds to the lists "
+                        "(questions, lessons, who to thank) and never takes an item out: correct or remove one "
+                        "by hand in the job record")
     d.add_argument("--date", type=iso_date, default=None, help="interview date, if the round had none recorded")
     t = sub.add_parser("sent")
     t.add_argument("job")
