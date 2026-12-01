@@ -36,6 +36,11 @@ subtitle, the reading order, the anonymization rules) lives in the kit, in a man
 Markdown subset: headings, paragraphs, bullets (one nested level), numbered lists, blockquotes, pipe tables
 (two-column tables stay tables; wider ones become stacked cards, which read better on a phone), **bold**, *italic*,
 `code`, ~~strike~~ and [links](url) (relative links are dropped to their text: they don't work on a phone).
+Images: a line holding only ![caption](path) becomes a figure, scaled to the page, with the caption under it
+(empty brackets: no caption). The path is relative to the Markdown file (or absolute); SVG, PNG, JPEG, GIF and
+WebP files are embedded in the PDF. A missing file prints a warning and leaves a visible "[image not found]"
+note on the page. Web images aren't fetched (the caption is shown instead), and an image inside a sentence is
+shown as its caption. Images are not anonymized: the cleaned copy warns when it contains any.
 
 Anonymization rules file: one rule per line, applied in order; blank lines and '#' lines are ignored.
   old text ==> new text          literal replacement (all occurrences); 'old text ==>' deletes it
@@ -49,6 +54,7 @@ Rendering prints HTML to PDF with headless Microsoft Edge or Chrome (--browser t
 written to a temporary folder outside the project.
 """
 import argparse
+import base64
 import collections
 import html
 import json
@@ -76,6 +82,7 @@ MANIFEST = "prep-pdf.json"
 
 def inline(s):
     s = html.escape(s, quote=False)
+    s = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", lambda m: f"({m.group(1)})" if m.group(1) else "", s)
 
     def link(m):
         text, url = m.group(1), m.group(2)
@@ -126,6 +133,24 @@ def table(rows):
 
 
 LIST_ITEM = r"^(\s*)([-*]|\d+\.)\s+(.*)"
+IMAGE_LINE = r"^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$"
+IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp"}
+
+
+def figure(alt, src):
+    """One image as an embedded figure. src is absolute by now (packets() resolves it against the source file)."""
+    cap = f"<figcaption>{inline(alt)}</figcaption>" if alt else ""
+    if re.match(r"^[a-z]+://", src):
+        return f"<p>{inline(alt or src)}</p>"     # web images aren't fetched: a PDF build makes no network calls
+    path = Path(src)
+    kind = IMAGE_TYPES.get(path.suffix.lower())
+    if not kind or not path.is_file():
+        why = "image not found" if kind else "unsupported image type"
+        print(f"WARNING: {why}: {src}", file=sys.stderr)
+        return f"<p class='missing'>[{why}: {html.escape(path.name)}]</p>"
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"<figure><img src='data:{kind};base64,{data}' alt='{html.escape(alt)}'>{cap}</figure>"
 
 
 def convert(md):
@@ -134,6 +159,11 @@ def convert(md):
     while i < len(lines):
         ln = lines[i]
         if not ln.strip():
+            i += 1
+            continue
+        m = re.match(IMAGE_LINE, ln)
+        if m:
+            out.append(figure(m.group(1), m.group(2)))
             i += 1
             continue
         m = re.match(r"^(#{1,4})\s+(.*)", ln)
@@ -188,7 +218,8 @@ def convert(md):
             out.append("".join(h) + f"</{tag}>")
             continue
         buf = []
-        while i < len(lines) and lines[i].strip() and not re.match(r"^(#|>|\s*\||\s*([-*]|\d+\.)\s)", lines[i]):
+        while (i < len(lines) and lines[i].strip() and not re.match(r"^(#|>|\s*\||\s*([-*]|\d+\.)\s)", lines[i])
+               and not re.match(IMAGE_LINE, lines[i])):
             buf.append(lines[i].strip())
             i += 1
         if not buf:
@@ -221,6 +252,10 @@ del { color: #888; }
 table { border-collapse: collapse; width: 100%; margin: 0 0 8pt; font-size: 9.5pt; }
 th, td { border: 1px solid #c9d6e3; padding: 3pt 5pt; vertical-align: top; text-align: left; }
 th { background: #eef4fa; }
+figure { margin: 6pt 0 10pt; text-align: center; break-inside: avoid; }
+figure img { max-width: 100%; max-height: 6.6in; }
+figcaption { font-size: 8.5pt; color: #555; margin-top: 3pt; }
+.missing { color: #a00; font-style: italic; }
 .toc { background: #f6f8fa; border: 1px solid #dde3ea; padding: 6pt 9pt; border-radius: 5px; margin-bottom: 10pt; }
 """
 
@@ -281,13 +316,23 @@ def load_manifest(kit, manifest=None):
     return m
 
 
+def resolve_images(text, folder):
+    """Make each image line's relative path absolute, relative to the folder of the file it came from."""
+    def fix(m):
+        src = m.group(3)
+        if re.match(r"^[a-z]+://", src) or Path(src).is_absolute():
+            return m.group(0)
+        return f"{m.group(1)}![{m.group(2)}]({(folder / src).resolve().as_posix()}){m.group(4)}"
+    return re.sub(r"(?m)^(\s*)!\[([^\]]*)\]\(([^)\s]+)\)(\s*)$", fix, text)
+
+
 def packets(kit, m):
     """The manifest's packets as dicts: name (PDF file stem), title (shown), label (master heading), md, toc."""
     out, cache = [], {}
 
     def read(src):
         if src not in cache:
-            cache[src] = (kit / src).read_text(encoding="utf-8-sig")
+            cache[src] = resolve_images((kit / src).read_text(encoding="utf-8-sig"), (kit / src).parent)
         return cache[src]
     for spec in m["packets"]:
         src = spec.get("source")
@@ -477,6 +522,10 @@ def cleaned_markdown(kit, m):
     if not cfg:
         raise SystemExit("The manifest has no 'cleaned' section")
     md = compose(pick(packets(kit, m), cfg["include"], "cleaned"))
+    if re.search(IMAGE_LINE, md, re.M):
+        # The rules rewrite text, not pictures: an image can show what the cleaned copy is meant to hide.
+        print("WARNING: the cleaned copy contains images, which are not anonymized. Check each one, or keep "
+              "images out of the cleaned packets.", file=sys.stderr)
     rules = kit / cfg.get("rules", "anonymize-rules.txt")
     if not rules.exists():
         raise SystemExit(f"Rules file not found: {rules}")

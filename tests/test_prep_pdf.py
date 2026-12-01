@@ -74,6 +74,60 @@ class Convert(unittest.TestCase):
         self.assertIn("&lt;script&gt;", prep_pdf.convert("a <script> tag"))
 
 
+class Images(unittest.TestCase):
+    """Images: embedded as figures, resolved against the source file, warned about when missing."""
+    SVG = b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>"
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.dir = Path(self._td.name)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def test_image_line_is_an_embedded_figure_with_caption(self):
+        (self.dir / "d.svg").write_bytes(self.SVG)
+        h = prep_pdf.convert(f"Text\n![The loop]({(self.dir / 'd.svg').as_posix()})\nMore")
+        self.assertIn("<figure><img src='data:image/svg+xml;base64,", h)
+        self.assertIn("<figcaption>The loop</figcaption>", h)
+        self.assertIn("<p>Text</p>", h)  # the paragraph stops at the image line
+        self.assertIn("<p>More</p>", h)
+
+    def test_empty_caption_has_no_figcaption(self):
+        (self.dir / "d.png").write_bytes(b"\x89PNG")
+        h = prep_pdf.convert(f"![]({(self.dir / 'd.png').as_posix()})")
+        self.assertIn("data:image/png;base64,", h)
+        self.assertNotIn("figcaption", h)
+
+    def test_missing_and_unsupported_files_warn_and_show(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            h1 = prep_pdf.convert(f"![x]({(self.dir / 'nope.svg').as_posix()})")
+            (self.dir / "f.bmp").write_bytes(b"BM")
+            h2 = prep_pdf.convert(f"![x]({(self.dir / 'f.bmp').as_posix()})")
+        self.assertIn("[image not found: nope.svg]", h1)
+        self.assertIn("[unsupported image type: f.bmp]", h2)
+        self.assertEqual(err.getvalue().count("WARNING"), 2)
+
+    def test_web_images_are_not_fetched_and_inline_images_show_their_caption(self):
+        self.assertIn("<p>A chart</p>", prep_pdf.convert("![A chart](https://example.com/c.png)"))
+        h = prep_pdf.convert("See ![the chart](c.png) here and [a link](https://example.com).")
+        self.assertIn("See (the chart) here", h)
+        self.assertIn('<a href="https://example.com">a link</a>', h)
+
+    def test_paths_resolve_against_the_source_file(self):
+        kit = self.dir / "kit"
+        (kit / "modules" / "img").mkdir(parents=True)
+        (kit / "modules" / "img" / "d.svg").write_bytes(self.SVG)
+        (kit / "modules" / "m.md").write_text("# M\n\n![Cap](img/d.svg)\n", encoding="utf-8")
+        (kit / "prep-pdf.json").write_text(json.dumps({"out": "pdf", "subtitle": "s",
+                                                       "packets": [{"source": "modules/m.md", "name": "m"}]}),
+                                           encoding="utf-8")
+        pk = prep_pdf.packets(kit, prep_pdf.load_manifest(kit))
+        self.assertIn("data:image/svg+xml;base64,", prep_pdf.convert(pk[0]["md"]))
+
 class Kit(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
