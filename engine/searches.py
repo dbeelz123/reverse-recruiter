@@ -8,8 +8,16 @@ entirely from searches.json and the spec, holds nothing of its own, and is not m
 the script again brings it back.
 
 Only builds URLs; it never opens or queries LinkedIn. You click the links yourself (Manual mode).
-LinkedIn URL parameters used: keywords, location, geoId, distance, f_WT (1 on-site, 2 remote, 3 hybrid),
-f_TPR (posted within: r86400 day, r604800 week, r2592000 month), f_E (4 mid-senior, 5 director), sortBy=DD.
+LinkedIn URL parameters used: keywords, location, geoId, f_TPR (posted within: r86400 day, r604800 week, r2592000
+month), sortBy=DD, and f_SAL for experience level and workplace (see SA_LEVEL below).
+
+LinkedIn changed its search page in late 2026: searches live at /jobs/search-results/, the experience levels are
+Entry-level, Senior, Manager, Director and Executive (no Mid-Senior any more), and the level and workplace filters
+travel together in one f_SAL parameter as attribute:value pairs joined by '$'. The old f_E and f_WT codes are
+ignored there, which is why saved links stopped setting the level. Codes are known only where a user has set the
+filter by hand and copied the address (see SA_LEVEL); 'mid-senior' in searches.json is read as Senior. Local
+(on-site or hybrid, by distance) searches still use the old page and its f_WT and distance codes, because the new
+page's codes for those aren't known yet.
 """
 import argparse
 import datetime as dt
@@ -22,8 +30,30 @@ from paths import Paths, location_rule, read_json
 from urllib.parse import urlencode
 
 POSTED = {"day": "r86400", "week": "r604800", "month": "r2592000"}
-LEVEL = {"internship": "1", "entry": "2", "associate": "3", "mid-senior": "4", "director": "5", "executive": "6"}
 US_GEO_ID = "103644278"
+SEARCH_URL = "https://www.linkedin.com/jobs/search-results/?"
+LEGACY_SEARCH_URL = "https://www.linkedin.com/jobs/search/?"  # still used for local, distance-based searches
+# f_SAL codes, copied 2026-12-01 from a search the user set to Senior + Remote by hand (its summary line read
+# "senior ... remote"). Which pair is which is inferred from that one search. Add a level only from a real address.
+SA_LEVEL = ("225001", {"senior": "272001", "mid-senior": "272001"})  # mid-senior: LinkedIn's old level, now Senior
+SA_REMOTE = ("227001", "277001")
+
+
+def sal(levels=(), remote=False):
+    """The f_SAL value for an experience level and/or the Remote filter, e.g. 'f_SA_id_225001:272001$...'."""
+    pairs = []
+    if levels:
+        attr, codes = SA_LEVEL
+        unknown = [e for e in levels if e not in codes]
+        if unknown or len({codes[e] for e in levels}) > 1:
+            raise SystemExit(f"searches.json -> defaults.experience is {list(levels)}. Only one level can be set, and "
+                             f"LinkedIn's code is known only for: {', '.join(sorted(set(codes) - {'mid-senior'}))}. "
+                             "To add another, set it by hand on LinkedIn, copy the address, and add its f_SAL code "
+                             "to SA_LEVEL in engine/searches.py.")
+        pairs.append(f"f_SA_id_{attr}:{codes[levels[0]]}")
+    if remote:
+        pairs.append(f"f_SA_id_{SA_REMOTE[0]}:{SA_REMOTE[1]}")
+    return "$".join(pairs)
 
 
 def keywords(s, exclude):
@@ -72,17 +102,17 @@ def url(s, d, center_name, center_geo=None, md=None, radius=50):
     tpr, _ = window(s, d, md)
     p = {"keywords": keywords(s, d["exclude"] + s.get("exclude_extra", [])), **({"f_TPR": tpr} if tpr else {}),
          "sortBy": "DD"}
-    if d.get("experience") and s["where"] != "local":
-        p["f_E"] = ",".join(LEVEL[e] for e in d["experience"])
     if s["where"] == "remote":
-        p.update({"location": "United States", "geoId": US_GEO_ID, "f_WT": "2"})
+        p.update({"location": "United States", "geoId": US_GEO_ID,
+                  "f_SAL": sal(d.get("experience") or (), remote=True)})
+        return SEARCH_URL + urlencode(p)
     else:
         # LinkedIn ignores distance unless the location carries its geoId (S7's first run, 2026-11-17).
         if not center_geo:
             raise SystemExit("Local search needs spec.json -> hybrid_onsite_center.linkedin_geo_id "
                              "(pick the town from LinkedIn's location dropdown and copy geoId from the URL).")
         p.update({"location": center_name, "geoId": center_geo, "distance": str(link_distance(radius)), "f_WT": "1,3"})
-    return "https://www.linkedin.com/jobs/search/?" + urlencode(p)
+    return LEGACY_SEARCH_URL + urlencode(p)
 
 
 def main():

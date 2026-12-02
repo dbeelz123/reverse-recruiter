@@ -1,4 +1,4 @@
-# LinkedIn search suggestions (2026-11-28)
+# LinkedIn search suggestions (2026-12-01)
 
 Built from your top-ranked saved jobs and your confirmed spec. Each link opens a LinkedIn job search with filters already set: remote US (or within 50 miles of Springfield, Illinois for local), posted in the past week, newest first, excluding crypto, security clearance, defense.
 
@@ -35,7 +35,7 @@ The candidate's core domain; matches both A-tier saves.
 
 *Status:* active · *Window:* Past week
 
-**[Open search on LinkedIn](https://www.linkedin.com/jobs/search/?keywords=%22product+manager%22+AND+%28%22shipment+visibility%22+OR+%22carrier+integration%22+OR+%22supply+chain%22+OR+logistics%29+NOT+%28crypto+OR+%22security+clearance%22+OR+defense%29&f_TPR=r604800&sortBy=DD&f_E=4&location=United+States&geoId=103644278&f_WT=2)**
+**[Open search on LinkedIn](https://www.linkedin.com/jobs/search-results/?keywords=%22product+manager%22+AND+%28%22shipment+visibility%22+OR+%22carrier+integration%22+OR+%22supply+chain%22+OR+logistics%29+NOT+%28crypto+OR+%22security+clearance%22+OR+defense%29&f_TPR=r604800&sortBy=DD&location=United+States&geoId=103644278&f_SAL=f_SA_id_225001%3A272001%24f_SA_id_227001%3A277001)**
 
 Keywords (to paste or edit by hand):
 
@@ -52,7 +52,7 @@ API and partner programs are a confirmed qualifier.
 
 *Status:* testing · *Window:* Past week
 
-**[Open search on LinkedIn](https://www.linkedin.com/jobs/search/?keywords=%22product+manager%22+AND+%28API+OR+%22developer+platform%22%29+AND+%28logistics+OR+freight+OR+fleet%29+NOT+%28crypto+OR+%22security+clearance%22+OR+defense%29&f_TPR=r604800&sortBy=DD&f_E=4&location=United+States&geoId=103644278&f_WT=2)**
+**[Open search on LinkedIn](https://www.linkedin.com/jobs/search-results/?keywords=%22product+manager%22+AND+%28API+OR+%22developer+platform%22%29+AND+%28logistics+OR+freight+OR+fleet%29+NOT+%28crypto+OR+%22security+clearance%22+OR+defense%29&f_TPR=r604800&sortBy=DD&location=United+States&geoId=103644278&f_SAL=f_SA_id_225001%3A272001%24f_SA_id_227001%3A277001)**
 
 Keywords (to paste or edit by hand):
 

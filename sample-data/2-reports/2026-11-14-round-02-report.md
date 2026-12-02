@@ -20,7 +20,7 @@ Conversion so far: 30% of job listings processed reached a LinkedIn baseline mat
 
 ### Triage mode
 
-**Catch-up progress:** Goal: 200 listings. Search cards processed: 90 (45%). Left: 110. At the last 14 days' pace (90 a day), about 2026-11-29. Backlog not yet captured: 66 listings LinkedIn reported beyond what the latest runs captured; no result count recorded for S2, S3. Lookback: each search’s own window. Pace plan: two sessions a week, about an hour each.
+**Catch-up progress:** Goal: 200 listings. Search cards processed: 90 (45%). Left: 110. At the last 14 days' pace (90 a day), about 2026-12-02. Backlog not yet captured: 66 listings LinkedIn reported beyond what the latest runs captured; no result count recorded for S2, S3. Lookback: each search’s own window. Pace plan: two sessions a week, about an hour each.
 
 Mode: **catch-up**
 

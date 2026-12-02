@@ -60,12 +60,12 @@ class Build(unittest.TestCase):
         q = parse_qs(urlparse(build(self.JOBS)[0]["url"]).query)
         self.assertEqual(q["location"], ["United States"])
         self.assertEqual(q["sortBy"], ["DD"])
-        self.assertEqual(q["f_WT"], ["2"])  # set by the user in the first real run; it cut the noise
+        self.assertEqual(q["f_SAL"], ["f_SA_id_227001:277001"])  # Remote: set by the user in the first real run
         self.assertEqual(q["f_TPR"], ["r2592000"])
 
     def test_options_drop_the_filters(self):
         q = parse_qs(urlparse(build(self.JOBS, posted="any", remote=False)[0]["url"]).query)
-        self.assertNotIn("f_WT", q)
+        self.assertNotIn("f_SAL", q)
         self.assertNotIn("f_TPR", q)
 
 

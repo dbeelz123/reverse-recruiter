@@ -236,7 +236,7 @@ SEARCHES = {
     "updated": "2026-11-14",
     "defaults": {
         "exclude": ["crypto", "\"security clearance\"", "defense"],
-        "posted_within": "week", "experience": ["mid-senior"], "sort": "most recent",
+        "posted_within": "week", "experience": ["senior"], "sort": "most recent",
         "pre_run_checklist": ["Reset the filters: Location United States, any date, no workplace or experience filters.",
                               "Write down the result count LinkedIn reports.",
                               "Copy each results page in order into one .txt in 1-inbox/search-results/."],

@@ -19,7 +19,7 @@ import shutil
 from urllib.parse import urlencode
 
 from paths import Paths, tombstones
-from searches import POSTED, US_GEO_ID
+from searches import POSTED, SEARCH_URL, US_GEO_ID, sal
 
 # Title families, most specific first. The first family whose pattern matches a title is the phrase searched for.
 FAMILIES = [
@@ -90,9 +90,9 @@ def build(jobs, chunk=12, posted="month", remote=True):
         fams = sorted({family(j["title"]) for c in cos for j in by_co[c]})
         kw = f"({' OR '.join(quote(c) for c in cos)}) AND ({' OR '.join(quote(f) for f in fams)})"
         params = {"keywords": kw, "location": "United States", "geoId": US_GEO_ID,
-                  **({"f_TPR": POSTED[posted]} if posted in POSTED else {}), **({"f_WT": "2"} if remote else {}),
+                  **({"f_TPR": POSTED[posted]} if posted in POSTED else {}), **({"f_SAL": sal(remote=True)} if remote else {}),
                   "sortBy": "DD"}
-        url = "https://www.linkedin.com/jobs/search/?" + urlencode(params)
+        url = SEARCH_URL + urlencode(params)
         out.append({"companies": cos, "families": fams, "keywords": kw, "url": url,
                     "jobs": [j for c in cos for j in by_co[c]], "noisy": all(c in common for c in cos)})
     return out
