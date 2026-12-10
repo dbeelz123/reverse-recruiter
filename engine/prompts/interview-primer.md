@@ -25,10 +25,14 @@ Three tables: **Required**, **Nice to have**, and **What the duties ask of you**
 End with a **Summary**: counts by rating, the strongest match, what isn't written down anywhere, and any resume-timeline caution.
 
 ## Output 2: likely interview questions
-A section headed `## Likely interview questions` in `interview-prep.md` (create a lean `interview-prep.md` if there's no Role Explorer brief). Numbered tables with `| # | Question | Use |`, where "Use" points to the answer material (a story, a fit-map row, a section).
-- **Group by interviewer:** each group on the panel gets its own table (e.g., the hiring manager's program side, the domain experts, the recruiter), plus **Behavioral and fit**.
+A section headed `## Likely interview questions` in `interview-prep.md` (create a lean `interview-prep.md` if there's no Role Explorer brief). **Every question carries its full answer, written out where the question is.** The candidate reads this on a phone, often just before the interview. Pointers such as "see story 3" or "fit map R6" make them jump between documents to piece an answer together, so don't use them. Copy the material in instead: repeating a story or a fit-map line across documents is fine.
+- **Practice list first:** open the section with one numbered table, `| # | Question |`, listing every question once. It lets the candidate quiz themselves, and `check` counts its rows.
+- **Then the answers:** one heading per question (`### 7. Which cloud do you know best?`, numbered as in the list). Under it, the answer as spoken wording in quotation marks, which the candidate will say in their own way, sized to the round (30–60 seconds for a recruiter, up to two minutes later). After the answer, short notes: what not to say, likely follow-ups and their answers, where to stop.
+- **Open points stay at the question:** when the answer depends on something only the candidate can confirm, give the safe wording in the answer and say in a note what's still open. Never answer the open point for them.
+- **Every claim follows the fit map's rules:** career master only, Partial and Gap rows named plainly, outside facts as the company or primer sections mark them (confirmed, reported, inferred).
+- **Group by interviewer:** each group on the panel gets its own heading (e.g., the hiring manager's program side, the domain experts, the recruiter), plus **Behavioral and fit**.
 - **Sources of questions, in order:** each Required row (a "tell us about a time" probe), each Gap and Partial (the "you don't have X" probe), the duties ("how would you…"), what the review's caveats imply, and the standard set: why this role, walk us through your background, how you use AI in your work, what questions do you have for us.
-- **15 or more questions**, plus two or three curveballs worth one practice run.
+- **15 or more questions**, plus two or three curveballs worth one practice run, each with its answer.
 - Add a resume-timeline question if the employer's resume version differs from the current one.
 
 ## Company and role primer

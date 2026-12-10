@@ -152,7 +152,7 @@ For a role you're pursuing with only a title and a description, drop the descrip
 ### Interview primer
 Say **"primer <company>"** before any interview (the apply queue prompts for it).
 1. `primer.py draft` splits the posting into Required, Nice-to-have and Duties items, suggests career-master evidence for each, and gathers what the project already knows.
-2. Claude writes `fit-map.md` (every requirement rated **Have / Partial / Gap**, with evidence, where the employer can see it, and how to say it) and **likely interview questions** grouped by interviewer, by `engine/prompts/interview-primer.md`.
+2. Claude writes `fit-map.md` (every requirement rated **Have / Partial / Gap**, with evidence, where the employer can see it, and how to say it) and **likely interview questions** grouped by interviewer, each with its full answer written out under it, by `engine/prompts/interview-primer.md`.
 3. `primer.py check` must print PRIMER COMPLETE.
 
 ### Interview prep PDFs

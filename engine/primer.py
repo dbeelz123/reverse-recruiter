@@ -220,7 +220,7 @@ def draft(P, job, kit):
         for rnd, q in sr:
             w(f"- {rnd} {q.get('id')}: {q.get('question')} → **{q.get('answer', 'unanswered')}**")
         w("")
-    w("## Question seeds (Claude turns these into the likely-questions tables)\n")
+    w("## Question seeds (Claude turns these into the likely questions, each with its full answer)\n")
     for kind, header, items in secs:
         if kind == "required":
             for item in items:
