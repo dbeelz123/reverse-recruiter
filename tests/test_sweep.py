@@ -57,15 +57,21 @@ class Build(unittest.TestCase):
         self.assertNotIn("Lead", s[0]["companies"])
 
     def test_default_url_is_us_remote_past_month_newest_first(self):
-        q = parse_qs(urlparse(build(self.JOBS)[0]["url"]).query)
+        u = urlparse(build(self.JOBS)[0]["url"])
+        self.assertEqual(u.path, "/jobs/search/")  # the older page did better on named companies (round 20)
+        q = parse_qs(u.query)
         self.assertEqual(q["location"], ["United States"])
         self.assertEqual(q["sortBy"], ["DD"])
-        self.assertEqual(q["f_SAL"], ["f_SA_id_227001:277001"])  # Remote: set by the user in the first real run
+        self.assertEqual(q["f_WT"], ["2"])  # the older page's code for Remote
         self.assertEqual(q["f_TPR"], ["r2592000"])
+
+    def test_six_companies_per_search_by_default(self):
+        jobs = [{"job_id": str(i), "company": f"Company{i}", "title": "Product Manager"} for i in range(13)]
+        self.assertEqual([len(x["companies"]) for x in build(jobs)], [6, 6, 1])
 
     def test_options_drop_the_filters(self):
         q = parse_qs(urlparse(build(self.JOBS, posted="any", remote=False)[0]["url"]).query)
-        self.assertNotIn("f_SAL", q)
+        self.assertNotIn("f_WT", q)
         self.assertNotIn("f_TPR", q)
 
 
@@ -98,11 +104,15 @@ class EndToEnd(helpers.SampleCase):
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_text("old", encoding="utf-8")
         out = self.ok("sweep.py", "--data", self.data, "--removed-on", "2030-01-02")
-        self.assertIn("2 jobs in 1 searches", out)
+        self.assertIn("2 jobs in 2 searches", out)
         new = [p for p in (self.data / "2-reports").glob("sweep-links-*.md")]
         self.assertEqual(len(new), 1)
         text = new[0].read_text(encoding="utf-8")
         self.assertIn("https://www.linkedin.com/jobs/view/9000000001/", text)
+        self.assertIn("keywords=%22Senior%20Product%20Manager%22%20%22Acme%22", text)  # one directed search per job
+        self.assertIn("keywords=%22Product%20Owner%22%20%22Beta%20Co%22", text)
+        out = self.ok("sweep.py", "--data", self.data, "--removed-on", "2030-01-02", "--combined")
+        self.assertIn("2 jobs in 1 searches", out)
         self.assertTrue((self.data / "2-reports" / "archive" / old.name).exists())
 
     def test_no_match_stops_cleanly(self):

@@ -1,14 +1,15 @@
 """Backlog-sweep cleanup searches: LinkedIn search links that bring back the jobs a sweep removed, so the user can
 dismiss them (the X on each "Viewed" card) and keep them out of future search results.
 
-Usage:  python engine/sweep.py --removed-on 2026-11-23 [--reason "round 9"] [--chunk 12] [--data my-data]
+Usage:  python engine/sweep.py --removed-on 2026-11-23 [--reason "round 9"] [--combined] [--data my-data]
         python engine/sweep.py --ids 123 456 ...   (--ids adds to a --removed-on selection when both are given)
 Writes  <data>/2-reports/sweep-links-<date>.md (an earlier sweep-links file moves to 2-reports/archive/)
 
 Why: a backlog sweep saves many jobs quickly, and most are removed after review. Once unsaved, a job shows as
-"Viewed" in LinkedIn's results, and the user can hide it for good with the X on its card. These links aim at the
-swept jobs: the keywords name the swept companies (LinkedIn matches keywords against the posting, which names its
-company) and the title families the swept jobs used, so the results are mostly jobs to dismiss.
+"Viewed" in LinkedIn's results, and the user can hide it for good with the X on its card. By default each job gets
+its own directed search (title and company as exact phrases, as in the unsave lists). --combined writes a few searches
+instead, each naming several swept companies and the title families their jobs used: fewer clicks, but LinkedIn treats
+the company list loosely (see build()).
 
 Only builds URLs from tombstones in removed.json; it never opens or queries LinkedIn (Manual mode).
 """
@@ -18,8 +19,9 @@ import re
 import shutil
 from urllib.parse import urlencode
 
+from ingest_results import find_link
 from paths import Paths, tombstones
-from searches import POSTED, SEARCH_URL, US_GEO_ID, sal
+from searches import LEGACY_SEARCH_URL, POSTED, US_GEO_ID
 
 # Title families, most specific first. The first family whose pattern matches a title is the phrase searched for.
 FAMILIES = [
@@ -72,10 +74,15 @@ def quote(term):
     return f'"{term}"' if " " in term or not term.isalnum() else term
 
 
-def build(jobs, chunk=12, posted="month", remote=True):
+def build(jobs, chunk=6, posted="month", remote=True):
     """Group jobs by company and split the companies into searches of at most `chunk` companies.
     posted: "day", "week", "month" or "any"; remote: add LinkedIn's Remote filter. Past month + Remote is the default
     because it worked best in the first real run (round 9, 2026-11-24): most swept jobs were remote and recent.
+    The links open LinkedIn's older search page, six companies at a time. On the newer page a 12-company search
+    returned 1 of its 12 companies among 25 results, hybrid and on-site jobs included; the older page with 6 companies
+    returned 4 of the 6, but the next five searches built that way showed only 10 of their 27 jobs, one of them none
+    at all. Those counts are first pages only, but reading one search to the "more results" line, five pages on, turned up
+    none of its four missing jobs. That is why combined searches are no longer the default (round 20, 2026-12-24).
     Returns [{companies, families, keywords, url, jobs}]."""
     by_co = {}
     for j in jobs:
@@ -90,9 +97,9 @@ def build(jobs, chunk=12, posted="month", remote=True):
         fams = sorted({family(j["title"]) for c in cos for j in by_co[c]})
         kw = f"({' OR '.join(quote(c) for c in cos)}) AND ({' OR '.join(quote(f) for f in fams)})"
         params = {"keywords": kw, "location": "United States", "geoId": US_GEO_ID,
-                  **({"f_TPR": POSTED[posted]} if posted in POSTED else {}), **({"f_SAL": sal(remote=True)} if remote else {}),
+                  **({"f_TPR": POSTED[posted]} if posted in POSTED else {}), **({"f_WT": "2"} if remote else {}),
                   "sortBy": "DD"}
-        url = SEARCH_URL + urlencode(params)
+        url = LEGACY_SEARCH_URL + urlencode(params)
         out.append({"companies": cos, "families": fams, "keywords": kw, "url": url,
                     "jobs": [j for c in cos for j in by_co[c]], "noisy": all(c in common for c in cos)})
     return out
@@ -107,12 +114,25 @@ def select(tombs, removed_on=None, reason=None, ids=None):
             and (not reason or reason.lower() in str(t.get("reason", "")).lower()))]
 
 
+def render_jobs(jobs, label):
+    """The default file: one directed search per job."""
+    out = [f"# Backlog-sweep cleanup searches ({dt.date.today().isoformat()})\n",
+           f"{len(jobs)} removed jobs from {label}, with one search each.\n",
+           "**How to use:** open a job's search and click the **X** at the top right of its card. Dismissed jobs stay "
+           "out of your future searches. A closed job may not appear; that's fine.\n"]
+    out += [f"- [ ] {j['company']}: {j['title'].replace('|', '/')} · [search]({find_link(j['title'], j['company'])}) · "
+            f"[direct](https://www.linkedin.com/jobs/view/{j['job_id']}/)"
+            for j in sorted(jobs, key=lambda j: (j["company"].lower(), j["title"]))]
+    return "\n".join(out) + "\n"
+
+
 def render(searches, label):
     n = sum(len(s["jobs"]) for s in searches)
     out = [f"# Backlog-sweep cleanup searches ({dt.date.today().isoformat()})\n",
            f"{n} removed jobs from {label}, in {len(searches)} searches. Each search names the swept companies and the "
            "job-title families they used, so most results are jobs you've already unsaved (shown as **Viewed**).\n",
-           "**How to use:** open a search, scroll the results, and click the **X** at the top right of each card "
+           "**How to use:** open a search, stop at the line \"We found more results related to your search\" (LinkedIn's "
+           "own suggestions start there), and click the **X** at the top right of each card "
            "you don't want to see again: every job listed under the search, plus any other Viewed card you've "
            "already ruled out. Dismissed jobs stay out of your future searches. Closed jobs may not appear at all; "
            "that's fine.\n",
@@ -135,7 +155,10 @@ def main():
     ap.add_argument("--removed-on", help="removal date of the sweep's tombstones (YYYY-MM-DD)")
     ap.add_argument("--reason", help="only tombstones whose reason contains this text")
     ap.add_argument("--ids", nargs="+", help="job IDs to include (alone, or added to a --removed-on selection)")
-    ap.add_argument("--chunk", type=int, default=12, help="companies per search (default 12)")
+    ap.add_argument("--combined", action="store_true",
+                    help="a few searches naming several companies each, instead of one search per job; the options "
+                         "below apply only to these")
+    ap.add_argument("--chunk", type=int, default=6, help="companies per search (default 6)")
     ap.add_argument("--posted", choices=["day", "week", "month", "any"], default="month",
                     help="posted-within filter (default month)")
     ap.add_argument("--all-workplaces", action="store_true",
@@ -150,7 +173,11 @@ def main():
         raise SystemExit("No matching tombstones in removed.json.")
     label = (f"the sweep removed on {a.removed_on}" if a.removed_on else "the listed job IDs") + \
             (f" (reason contains \"{a.reason}\")" if a.reason else "")
-    searches = build(jobs, a.chunk, a.posted, not a.all_workplaces)
+    if a.combined:
+        searches = build(jobs, a.chunk, a.posted, not a.all_workplaces)
+        text, count = render(searches, label), len(searches)
+    else:
+        text, count = render_jobs(jobs, label), len(jobs)
     P.reports.mkdir(parents=True, exist_ok=True)
     path = P.reports / f"sweep-links-{dt.date.today().isoformat()}.md"
     arch = P.reports / "archive"
@@ -158,8 +185,8 @@ def main():
         if old != path:
             arch.mkdir(exist_ok=True)
             shutil.move(str(old), str(arch / old.name))
-    path.write_text(render(searches, label), encoding="utf-8")
-    print(f"Wrote {path}: {len(jobs)} jobs in {len(searches)} searches")
+    path.write_text(text, encoding="utf-8")
+    print(f"Wrote {path}: {len(jobs)} jobs in {count} searches")
 
 
 if __name__ == "__main__":
