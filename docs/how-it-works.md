@@ -131,6 +131,8 @@ Progress lives in a `pipeline` block on each job record. Stages: kit → applied
 - **Apply next:** A and B jobs without an application, best first, each with whether it's still open and its next step;
 - **Not applying:** with the reason.
 
+**Your own call on a posting** (`pipeline.py rate <job> apply|maybe|lower|clear`): after you read a posting yourself, record whether it's a pick, a maybe, or a weaker fit than its score says. The score stays as it was. Once any queued job has a call, **Apply next** is grouped by it: Definitely apply, Potentially apply, jobs you haven't reviewed, then Demoted. A demoted job isn't disqualified; the gap between its score and your call is what an in-depth calibration looks at.
+
 ### Staleness gate
 Postings close without notice. `staleness.py` keeps each job's latest open check (`open_check`). Evidence comes from the saved PDF's posting date, the saved-jobs list (`staleness.py tracker`, which marks every listed job at once; print the list to PDF and jobs match exactly by the ID in each link, and a complete capture also lists project jobs that dropped off it; a copied-text paste still works, matched by title), or you confirming after opening the link. Before any kit work or application, Claude runs `staleness.py gate <job>`: **FRESH** (seen open in the last 3 days) or **CHECK FIRST**, with the link. A listing about a month old or more is CHECK FIRST even when the saved-jobs list shows it, until you confirm it yourself after opening the link; that confirmation passes the gate for 3 days, with the listing's age shown. A closed job goes through the removal prompt; nothing is removed automatically.
 

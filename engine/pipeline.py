@@ -2,6 +2,7 @@
 
 Usage:
   python engine/pipeline.py record <job> <stage> [--date YYYY-MM-DD] [--note "..."] [--next "..."] [--reopen]
+  python engine/pipeline.py rate <job> apply|maybe|lower|clear [--date YYYY-MM-DD] [--note "..."]
   python engine/pipeline.py queue                        # writes 2-reports/apply-queue.md and prints a summary
 
 <job> is a job ID (1234567890, ext-...), a kit folder name, or a word that matches one company (e.g. "acme").
@@ -10,9 +11,14 @@ hold (an application started and paused; give the reason in --note and what's le
 passed (the user decided not to apply), rejected, withdrawn, closed (the posting closed before they applied).
 A job with one of those last four is closed out: recording an active stage on it again needs --reopen.
 
+rate records the user's own call after reading the posting: apply (a pick), maybe, or lower (not disqualified, but a
+weaker fit than the score says); clear takes the call back. It never changes the score or the status. Once any queued
+job has a call, the queue is grouped by it, so a high score the user has marked down no longer sits above a pick.
+
 Where it lives: a "pipeline" block on the job record (6-system/jobs/<id>.json):
   {"status": <latest stage>, "updated": <date>, "stage": <optional detail, e.g. "round 4 on 2026-11-23">,
-   "next": <optional next step that overrides the derived one>, "events": [{"date", "stage", "note"}]}
+   "next": <optional next step that overrides the derived one>, "events": [{"date", "stage", "note"}],
+   "user_call": <optional {"call": apply/maybe/lower, "date", "note"}>}
 extract.py and build_report.py keep the block; remove_job.py copies it into the tombstone so the funnel keeps it.
 Kits are found from 3-applications/*/log.md (archive/ ignored): its job link gives the job, its table gives
 "Kit prepared" and "Stretch review". log.md stays the human record; Claude updates both when the user reports a step.
@@ -35,6 +41,9 @@ OTHER = ["outreach", "hold"]  # events that don't change the status (hold = star
 FUNNEL = [("ranked", "Qualified targets"), ("kit", "Kit built"), ("applied", "Applied"),
           ("response", "Employer response"), ("interview", "Interview"), ("offer", "Offer")]
 QUEUE_TIERS = ("A", "B")
+# The user's own call on a job they have read (pipeline.user_call), in queue order; None = not reviewed by them yet.
+CALLS = [("apply", "Definitely apply"), ("maybe", "Potentially apply"), (None, "Not reviewed by you yet"),
+         ("lower", "Demoted: reviewed by you, a weaker fit than the score")]
 
 
 def load(p, default=None):
@@ -164,6 +173,26 @@ def record(P, a):
     print(f"{rec['company']} - {rec['title']}: {a.stage} ({a.date or 'date unknown'})")
 
 
+def user_call(j):
+    """The user's own call on a job ("apply", "maybe" or "lower"), or None."""
+    call = ((j.get("pipeline") or {}).get("user_call") or {}).get("call")
+    return call if call in {k for k, _ in CALLS} else None
+
+
+def rate(P, a):
+    jobs = {f.stem: load(f) for f in P.jobs.glob("*.json")}
+    jid = resolve(jobs, kits(P), a.job)
+    rec = jobs[jid]
+    pl = rec.setdefault("pipeline", {})
+    pl.setdefault("events", [])
+    if a.call == "clear":
+        pl.pop("user_call", None)
+    else:
+        pl["user_call"] = {"call": a.call, "date": a.date, **({"note": a.note} if a.note else {})}
+    write_json((P.jobs / f"{jid}.json"), rec, indent=2)
+    print(f"{rec['company']} - {rec['title']}: your call: {a.call}")
+
+
 def has_primer(P, kit):
     """A kit has an interview primer when fit-map.md exists and interview-prep.md has likely questions."""
     if not kit:
@@ -191,6 +220,8 @@ def next_step(j, kit, reserve, open_code="check"):
     pl = j.get("pipeline") or {}
     if open_code == "closed":  # before a stored next step: nobody finishes an application to a closed posting
         return "Closed: removal prompt"
+    if user_call(j) == "lower":
+        return "Calibrate its qualifications before any kit"
     if pl.get("next"):
         # A step recorded by hand still waits on the staleness gate when the posting isn't confirmed open.
         return pl["next"] if open_code == "fresh" else f"Confirm the posting is open; then: {pl['next']}"
@@ -227,7 +258,8 @@ def build(P):
     reserve = set()
     for g in groups.values():
         g.sort(key=lambda j: -(j["review"].get("total") or 0))
-        reserve |= {j["job_id"] for j in g[2:]}
+        # A role the user picked after reading it is never parked behind a higher score.
+        reserve |= {j["job_id"] for j in g[2:] if user_call(j) not in ("apply", "maybe")}
 
     # An application stays in view whatever happens to the job's score afterwards: a job re-tiered X or ?, or held
     # for calibration, after the user applied is still in progress and still counts in the funnel.
@@ -250,7 +282,8 @@ def build(P):
             in_progress.append(j)
         elif j["review"]["tier"] in QUEUE_TIERS:
             queue.append(j)
-    key = lambda j: ("AB".find(j["review"]["tier"]), j["job_id"] in reserve, -(j["review"].get("total") or 0))
+    call_order = [k for k, _ in CALLS]
+    key = lambda j: (call_order.index(user_call(j)), "AB".find(j["review"]["tier"]), j["job_id"] in reserve, -(j["review"].get("total") or 0))
     queue.sort(key=key)
 
     # Outcome funnel: current ranked jobs plus removed jobs that had got as far as an application.
@@ -319,9 +352,20 @@ def build(P):
     import staleness  # imported here: staleness.py imports this module
     w("**Open?** comes from `engine/staleness.py`: confirm a job is still open before kit work or applying "
       f"(fresh = seen open in the last {staleness.FRESH_DAYS} days).\n")
-    w("| # | Tier | Score | Job | 1st-degree | Kit | Open? | Next step |")
-    w("|---|---|---|---|---|---|---|---|")
+    head = "| # | Tier | Score | Job | 1st-degree | Kit | Open? | Next step |\n|---|---|---|---|---|---|---|---|"
+    grouped = any(user_call(j) for j in queue)
+    if grouped:
+        w("Grouped by your own call on each posting (`pipeline.py rate`), then by score. The scores are unchanged.\n")
+    else:
+        w(head)
+    shown = object()  # no group printed yet (None is a group: not reviewed)
     for i, j in enumerate(queue, 1):
+        if grouped and user_call(j) != shown:
+            if i > 1:
+                w("")
+            shown = user_call(j)
+            w(f"### {dict(CALLS)[shown]} ({sum(1 for x in queue if user_call(x) == shown)})\n")
+            w(head)
         code, _ = staleness.verdict(j, today)
         oc = j.get("open_check") or {}
         open_cell = {"fresh": f"yes ({oc.get('date', '')[5:]})", "old": f"seen {oc.get('date', '')[5:]}; listed "
@@ -381,6 +425,11 @@ def main():
     r.add_argument("--next", help="next step to show instead of the derived one (a new stage clears the old one)")
     r.add_argument("--reopen", action="store_true",
                    help="record an active stage on a job marked passed, rejected, withdrawn or closed")
+    t = sub.add_parser("rate", parents=[common], help="record the user's own call on a posting they have read")
+    t.add_argument("job")
+    t.add_argument("call", choices=[k for k, _ in CALLS if k] + ["clear"])
+    t.add_argument("--date", type=past_date, default=dt.date.today().isoformat(), help="YYYY-MM-DD")
+    t.add_argument("--note")
     sub.add_parser("queue", parents=[common])
     a = ap.parse_args()
     P = Paths(getattr(a, "data", None))
@@ -388,6 +437,8 @@ def main():
         if a.date == "unknown":
             a.date = None
         record(P, a)
+    elif a.cmd == "rate":
+        rate(P, a)
     else:
         build(P)
 
