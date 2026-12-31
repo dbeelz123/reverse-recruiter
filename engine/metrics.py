@@ -35,6 +35,13 @@ result cards behind them. A run file with "triage_type": "recommendations" lists
 handled exactly like phone-triage saves (counted apart, left out of the known funnel and every per-100 number) and
 only labelled differently: each round's entry also carries "rec" (and "rec_ids"), the recommendation share of "phone".
 
+Company boards (added 2026-12-30): listings read straight from employers' public job boards (Greenhouse, Lever,
+Ashby). A run file with "source": "company boards" (a board sweep) lists them like cards; they are known listings,
+so they count in stage 1 and, once decided, in stage 2, as cards do, but each round's entry counts them apart as
+"board" (stage 1 is then cards + board + direct). Separately, "board_read" counts decided listings whose full posting
+the agent read from a company board, so the user didn't open the job: rows marked "read_from": "board", or carrying a
+"feed_url" (the feed pilots' cards). It is a share of stage 2, not an extra stage.
+
 Writes 6-system/metrics.json: one entry per round. Each entry keeps the set of job IDs seen so far, so the next
 round's "PDF saved" is an exact difference. Rounds 1-6 were backfilled on 2026-11-17 from the run files and the
 round summaries in the user's own project notes (marked "backfilled"; R2 and R3 ranked counts are approximate).
@@ -203,7 +210,7 @@ def funnel_from_runs(P):
     phone = set(kinds)
     entry = lambda rnd: per.setdefault(rnd, {"processed": 0, "cards": 0, "direct": 0, "decided": 0, "keep": 0,
                                              "maybe": 0, "dq": 0, "runs": [], "phone": 0, "phone_ids": [],
-                                             "rec": 0, "rec_ids": []})
+                                             "rec": 0, "rec_ids": [], "board": 0, "board_read": 0})
 
     def add_saves(rnd, jids):
         n = 0
@@ -237,6 +244,7 @@ def funnel_from_runs(P):
         for _, _, name, d in by_round.get(rnd, []):
             r = entry(rnd)
             r["runs"].append(name)
+            from_boards = d.get("source") == "company boards"  # a board sweep: listings read off employers' boards
             r["processed"] += d.get("unrecorded_cards", 0)
             r["cards"] += d.get("unrecorded_cards", 0)
             for x in d.get("listings", []):
@@ -258,7 +266,7 @@ def funnel_from_runs(P):
                     if new:
                         seen.add(k)
                         r["processed"] += 1
-                        r["cards"] += 1
+                        r["board" if from_boards else "cards"] += 1
                     # This card stands for the linked posting unless its title already stands for another saved
                     # posting (then the save counts itself, as a second posting with the same title).
                     if jid is not None and (new or k not in claimed):
@@ -272,6 +280,8 @@ def funnel_from_runs(P):
                     decided.add(k)
                     r["decided"] += 1
                     r["maybe" if x.get("note_maybe") else dec] += 1  # maybes later saved still count as maybes
+                    if x.get("read_from") == "board" or x.get("feed_url"):
+                        r["board_read"] += 1
         if rnd == first:
             # Saves from before the first snapshot: deduplicate against every card up to here, then share them
             # between the backfilled rounds and this one by their recorded direct counts (see share_early).
@@ -428,8 +438,14 @@ def table(P):
                  if r.get("pdfs_from_triage") is not None else "")
         approx = "≈" if r.get("ranked_approx") else ""
         dec = f"{f['decided']} ({f['keep']} / {f['maybe']} / {f['dq']})" if f["decided"] else "–"
-        proc = (f"{f['processed']} ({f.get('cards', 0)} + {f['direct']})" if f.get("direct")
-                else str(f["processed"] or "–"))
+        if f.get("board"):
+            proc = (f"{f['processed']} ({f.get('cards', 0)} + {f['board']} from company boards"
+                    + (f" + {f['direct']})" if f.get("direct") else ")"))
+        else:
+            proc = (f"{f['processed']} ({f.get('cards', 0)} + {f['direct']})" if f.get("direct")
+                    else str(f["processed"] or "–"))
+        if f.get("board_read") and f["decided"]:
+            dec = f"{dec}, {f['board_read']} read from company boards"
         if f.get("phone"):  # phone triage / recommendation saves: the listings behind these saves are unknown
             lab = untracked_label(f["phone"], f.get("rec", 0))
             proc = f"{proc} + unknown ({lab})" if f["processed"] else f"unknown ({lab})"
@@ -475,6 +491,15 @@ def table(P):
                        f"LinkedIn's match signal alone; how many recommendations were seen behind them is unknown. They "
                        f"are left out of the known funnel and the per-100 numbers; {t['rec_ranked']} of them {phone_be} "
                        f"qualified targets {t['phone_when']}.")
+    boards = [(r["round"], per.get(r["round"], {})) for r in rows]
+    boards = [(n, f) for n, f in boards if f.get("board") or f.get("board_read")]
+    if boards:
+        out.append("")
+        out.append("Company boards: " + "; ".join(
+            f"round {n}: " + ", ".join(p for p in (
+                f"{f['board']} listings read off employers' job boards (counted with the cards)" if f.get("board") else "",
+                f"{f['board_read']} decisions made from the full posting on a company board, without opening "
+                f"the job" if f.get("board_read") else "") if p) for n, f in boards) + ".")
     for n in sorted(x for x in sweeps if any(r["round"] == x for r in rows)):
         out.append("")
         est = (f" Your own estimate of the listings gone through is {sweeps[n]}: an estimate, not a count, so it is "
