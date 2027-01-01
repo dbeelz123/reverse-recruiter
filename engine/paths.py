@@ -663,6 +663,8 @@ class Paths:
         self.removed = sysd / "removed.json"
         self.metrics = sysd / "metrics.json"
         self.linkedin_project = sysd / "linkedin-project.json"  # numbers published on the LinkedIn project
+        self.target_employers = sysd / "target-employers.json"  # each target employer's job system (boards.py)
+        self.board_sweeps = sysd / "board-sweeps"  # openings read from company job boards (boards.py)
         # LinkedIn recommendations, one folder per person
         self.recommendations = d / RECOMMENDATIONS
 
