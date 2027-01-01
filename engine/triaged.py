@@ -19,8 +19,12 @@ Usage:
 Every command also takes --data <folder>. Without it, the data folder is the one named by the
 REVERSE_RECRUITER_DATA environment variable, else my-data next to the engine.
 
-Matching is on normalized company + title (pasted or filmed cards rarely carry a job ID), or on
-job_id when both sides have one. A repost with the same title is caught; a changed title counts as new.
+Matching is on normalized company + title (pasted or filmed cards rarely carry a job ID), told apart by posting
+ID when the listings carry one: a LinkedIn job_id, or the company posting's address (feed_url) from a board read.
+Two postings with the same company and title but different IDs (one role at two levels, a generic title like
+"Senior Program Manager") get separate entries, and a card whose ID matches no entry of its title is flagged
+"other posting", not skipped as decided. A card without an ID matches by title, as before, so a LinkedIn repost
+with the same title is still caught; a changed title counts as new.
 Each sighting keeps the card's salary, location and posted line, so check can tell when a listing DQ'd before
 comes back with different terms (a salary or location not seen before): it is flagged for a fresh look, not skipped.
 Abbreviations used in triage files (PM, Sr, TPM) are expanded so they match the full titles on cards.
@@ -88,6 +92,71 @@ def key(company, title):
     return norm_company(company) + "|" + ("*" if title == "*" else norm_title(title))
 
 
+# Query parameters that only track where a click came from; any other parameter may name the posting
+# (Eightfold's ?pid=, Greenhouse's ?gh_jid=) and is kept.
+TRACKING = re.compile(r"^(utm_.*|source|src|ref|refs|feedid|lever-source|gh_src|iis|iisn|codes|allowscroll|.*campaign.*)$")
+
+
+def norm_url(u):
+    """A posting address reduced to what names the posting: no scheme, 'www.', trailing slash, fragment, tracking
+    parameters or '/apply' step; a Workday posting is its site and requisition number, so the same requisition
+    listed under two locations is one posting."""
+    if not isinstance(u, str) or "://" not in u:
+        return None
+    from urllib.parse import parse_qsl, urlsplit
+    s = urlsplit(u.strip())
+    host = s.netloc.lower().removeprefix("www.")
+    path = re.sub(r"/apply/?$", "", s.path).rstrip("/")
+    if "myworkdayjobs.com" in host:
+        m = re.match(r"[^_]*_(.+?)(?:-\d+)?$", path.split("/")[-1])  # title slugs use hyphens; the ID follows "_"
+        if m:
+            return f"{host}/{path.strip('/').split('/')[0]}/{m.group(1)}"
+    q = sorted((k, v) for k, v in parse_qsl(s.query) if not TRACKING.match(k.lower()))
+    return host + path + ("?" + "&".join(f"{k}={v}" for k, v in q) if q else "")
+
+
+def ids_of(x):
+    """The posting IDs a listing, card or entry carries: its job_id, its feed_url (normalized) and, for an entry,
+    the addresses stored under 'postings'."""
+    out = set()
+    jid = x.get("job_id")
+    if isinstance(jid, (str, int)) and str(jid).strip():
+        out.add(str(jid).strip())
+    u = norm_url(x.get("feed_url"))
+    if u:
+        out.add(u)
+    posts = x.get("postings")
+    if isinstance(posts, list):
+        out.update(p for p in posts if isinstance(p, str) and p)
+    return out
+
+
+def pick(cands, ids):
+    """Which of the entries sharing a company and title a listing with these IDs belongs to. One sharing an ID;
+    else one with no ID at all (an older entry, recorded before IDs were kept); else none, when every entry of the
+    title carries other IDs: a different posting. A listing without IDs goes to the latest entry of the title."""
+    if not cands:
+        return None
+    if not ids:
+        return cands[-1]
+    same = [e for e in cands if ids_of(e) & ids]
+    if same:
+        return same[0]
+    bare = [e for e in cands if not ids_of(e)]
+    return bare[-1] if bare else None
+
+
+def add_ids(e, ids):
+    """Record IDs on an entry: a LinkedIn-style job_id in 'job_id' (if it has none), addresses in 'postings'."""
+    for i in sorted(ids):
+        if "/" in i:
+            posts = e.setdefault("postings", [])
+            if i not in posts:
+                posts.append(i)
+        elif not e.get("job_id"):
+            e["job_id"] = i
+
+
 def run_listings(run, src):
     """A run file's listings, checked to be a list of objects; anything else stops with the file named (a skipped
     listing could silently drop a triage decision)."""
@@ -134,8 +203,11 @@ def listing_entries(run, src):
             raise DataFileError(f"Malformed {src}: listings[{i}] ({x.get('id', 'no id')}) is decided but has no title.")
         seen = {"search": search, "date": date, "id": x.get("id")}
         seen.update({f: x[f] for f in TERMS + ("posted",) if isinstance(x.get(f), str) and x[f].strip()})
+        # Posting IDs only for a single, named title: a whole-company entry or a row naming several titles isn't one
+        # posting.
+        ids = ids_of(x) if titles != ["*"] and len(titles) == 1 else set()
         for t in titles:
-            yield {
+            e = {
                 "company": company,
                 "title": t,
                 "decision": decision,
@@ -143,6 +215,8 @@ def listing_entries(run, src):
                 "seen": [dict(seen)],
                 "source": src,
             }
+            add_ids(e, ids)
+            yield e
 
 
 TERMS = ("salary", "location")  # card terms kept on each sighting; a value never seen before counts as a change
@@ -172,23 +246,28 @@ def changed_terms(card, entry):
     return out
 
 
+def by_title(entries):
+    idx = collections.defaultdict(list)
+    for e in entries:
+        idx[key(e["company"], e["title"])].append(e)
+    return idx
+
+
 def merge(entries, new):
-    idx = {key(e["company"], e["title"]): e for e in entries}
+    idx = by_title(entries)
     added = updated = 0
     for n in new:
         k = key(n["company"], n["title"])
-        if k in idx:
-            e = idx[k]
+        e = pick(idx[k], ids_of(n))
+        if e is not None:
             e["seen"] = sightings(e) + [s for s in n["seen"] if s not in sightings(e)]
             if n["decision"] != e["decision"] or n["reason"] != e["reason"]:
                 e["decision"], e["reason"] = n["decision"], n["reason"]  # latest decision wins
-            for f in ("job_id",):
-                if n.get(f) and not e.get(f):
-                    e[f] = n[f]
+            add_ids(e, ids_of(n))
             updated += 1
         else:
             entries.append(n)
-            idx[k] = n
+            idx[k].append(n)
             added += 1
     return added, updated
 
@@ -203,9 +282,11 @@ def load():
         # and, if it has one, a text job_id (an object or list would break the ID lookups).
         for i, e in enumerate(entries):
             if not (isinstance(e, dict) and isinstance(e.get("company"), str) and isinstance(e.get("title"), str)
-                    and isinstance(e.get("job_id") or "", str)):
+                    and isinstance(e.get("job_id") or "", str)
+                    and (e.get("postings") is None or (isinstance(e["postings"], list)
+                                                       and all(isinstance(p, str) for p in e["postings"])))):
                 raise DataFileError(f"Malformed {OUT}: entries[{i}] needs 'company' and 'title' (and a text "
-                                    f"'job_id', if any). Fix it by hand or rebuild the file with 'triaged.py seed'.")
+                                    f"'job_id' and a list of text 'postings', if any). Fix it by hand or rebuild the file with 'triaged.py seed'.")
         return db
     return {"updated": None, "note": __doc__.split("\n\n")[0], "entries": []}
 
@@ -226,8 +307,8 @@ def add_tombstones(entries, only_new=False):
         e = {"company": r.get("company", ""), "title": r.get("title", ""), "job_id": r["job_id"], "decision": "dq",
              "reason": "removed: " + r.get("reason", "(no reason recorded)"),
              "seen": [{"search": "saved", "date": r.get("removed")}], "source": "removed.json"}
-        old = next((x for x in entries if e["company"] and key(x["company"], x["title"]) == key(e["company"], e["title"])),
-                   None)
+        old = pick([x for x in entries if key(x["company"], x["title"]) == key(e["company"], e["title"])],
+                   {r["job_id"]}) if e["company"] else None
         if old is None:
             entries.append(e)  # (an older tombstone without company/title matches only by job ID)
             continue
@@ -284,6 +365,7 @@ def add(path):
 
 
 WAS_BLOCKED = "flag (blocklisted before)"
+OTHER = "flag (other posting)"
 
 
 def check(path):
@@ -295,8 +377,8 @@ def check(path):
     db = load()
     # Jobs removed since the last seed are in removed.json only: add them to this lookup (triaged.json is unchanged).
     add_tombstones(db["entries"], only_new=True)
-    by_key = {key(e["company"], e["title"]): e for e in db["entries"] if e["company"]}
-    by_id = {e["job_id"]: e for e in db["entries"] if e.get("job_id")}
+    by_key = by_title([e for e in db["entries"] if e["company"]])
+    by_id = {i: e for e in db["entries"] for i in ids_of(e)}
     spec = read_json(P.spec, {}, expect=dict)
     blocks = blocklist(spec, P.spec)
     for c in cards:
@@ -311,7 +393,16 @@ def check(path):
                 break
         if c.get("triaged"):
             continue
-        hit = (c.get("job_id") and by_id.get(c["job_id"])) or by_key.get(key(c["company"], c["title"]))
+        ids = ids_of(c)
+        cands = by_key.get(key(c["company"], c["title"]), [])
+        hit = next((by_id[i] for i in sorted(ids) if i in by_id), None) or pick(cands, ids)
+        if hit is None and cands:
+            # Same company and title, decided before, but every entry of it is another posting: judge this one
+            # (a generic title or a second level of one role), with the earlier decision shown.
+            last = cands[-1]
+            c["triaged"] = {"decision": last["decision"], "reason": last["reason"],
+                            "seen": (sightings(last) or [None])[-1], "action": OTHER}
+            continue
         # A blocklisted company's listing not decided before: shown with the entry and its reason for the user to
         # confirm (set by the user 2026-11-24), never DQ'd silently.
         bl = None if hit else blocked_by(c["company"], blocks)
@@ -322,7 +413,7 @@ def check(path):
         # A whole-company entry is reached only when no blocklist entry matches the company now (a match was shown
         # for confirmation just above). Skipping on it would keep a company blocked after the user took it off
         # the blocklist, so the card is flagged instead, with what to do either way.
-        whole = None if hit else by_key.get(key(c["company"], "*"))
+        whole = None if hit else (by_key.get(key(c["company"], "*")) or [None])[-1]
         if whole:
             c["triaged"] = {"decision": whole["decision"], "reason": whole["reason"],
                             "seen": (sightings(whole) or [None])[-1], "action": WAS_BLOCKED}
@@ -347,6 +438,8 @@ def check(path):
           f"{acts.count('flag (terms changed)')} flag (DQ'd before, terms changed), "
           f"{acts.count('blocklist (confirm)')} blocklisted (confirm), "
           f"{acts.count('flag')} flag (kept before), "
+          + (f"{acts.count(OTHER)} flag (same title, other posting), " if OTHER in acts else "")
+          + ""
           + (f"{acts.count(WAS_BLOCKED)} flag (blocklisted before), " if WAS_BLOCKED in acts else "")
           + f"{acts.count('new')} new; marked in {path}")
     for c in cards:
