@@ -95,7 +95,7 @@ class TitleParentheticals(SampleCase):
             encoding="utf-8")
         self.ok("triaged.py", "check", cards, "--data", self.data)
         marked = {c["n"]: c.get("triaged") for c in read(cards)}
-        self.assertTrue(marked[1] and "skip" in marked[1]["action"], marked)
+        self.assertTrue(marked[1] and marked[1]["action"] in ("skip", "recheck (DQ'd unread)"), marked)
         self.assertFalse(marked[2], marked)
 
 

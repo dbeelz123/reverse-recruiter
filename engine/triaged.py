@@ -25,6 +25,11 @@ Two postings with the same company and title but different IDs (one role at two 
 "Senior Program Manager") get separate entries, and a card whose ID matches no entry of its title is flagged
 "other posting", not skipped as decided. A card without an ID matches by title, as before, so a LinkedIn repost
 with the same title is still caught; a changed title counts as new.
+A DQ is final only when the posting was read in full (set by the user 2027-01-01): each entry records 'read' (the
+listing says full_text_read, read_from board or pdf, or carries a feed_url; removed jobs were read from their PDFs).
+A card matching a DQ made from the card alone is marked "recheck (DQ'd unread)", not skipped: read its posting
+(boards.py read, or the board check) and screen it; once a read confirms the DQ, the entry is read and final. A
+whole-company (blocklist) DQ stays final: reading a posting doesn't change the company.
 Each sighting keeps the card's salary, location and posted line, so check can tell when a listing DQ'd before
 comes back with different terms (a salary or location not seen before): it is flagged for a fresh look, not skipped.
 Abbreviations used in triage files (PM, Sr, TPM) are expanded so they match the full titles on cards.
@@ -146,6 +151,11 @@ def pick(cands, ids):
     return bare[-1] if bare else None
 
 
+def was_read(x):
+    """True when a listing's decision was made on the full posting, not the card alone."""
+    return bool(x.get("full_text_read") or x.get("read_from") in ("board", "pdf", "posting") or x.get("feed_url"))
+
+
 def add_ids(e, ids):
     """Record IDs on an entry: a LinkedIn-style job_id in 'job_id' (if it has none), addresses in 'postings'."""
     for i in sorted(ids):
@@ -214,6 +224,7 @@ def listing_entries(run, src):
                 "reason": reason,
                 "seen": [dict(seen)],
                 "source": src,
+                "read": was_read(x),
             }
             add_ids(e, ids)
             yield e
@@ -261,6 +272,10 @@ def merge(entries, new):
         e = pick(idx[k], ids_of(n))
         if e is not None:
             e["seen"] = sightings(e) + [s for s in n["seen"] if s not in sightings(e)]
+            if n["decision"] != e["decision"]:
+                e["read"] = n.get("read", False)  # a new decision stands on its own reading
+            else:
+                e["read"] = bool(e.get("read") or n.get("read"))
             if n["decision"] != e["decision"] or n["reason"] != e["reason"]:
                 e["decision"], e["reason"] = n["decision"], n["reason"]  # latest decision wins
             add_ids(e, ids_of(n))
@@ -282,7 +297,7 @@ def load():
         # and, if it has one, a text job_id (an object or list would break the ID lookups).
         for i, e in enumerate(entries):
             if not (isinstance(e, dict) and isinstance(e.get("company"), str) and isinstance(e.get("title"), str)
-                    and isinstance(e.get("job_id") or "", str)
+                    and isinstance(e.get("job_id") or "", str) and isinstance(e.get("read", False), bool)
                     and (e.get("postings") is None or (isinstance(e["postings"], list)
                                                        and all(isinstance(p, str) for p in e["postings"])))):
                 raise DataFileError(f"Malformed {OUT}: entries[{i}] needs 'company' and 'title' (and a text "
@@ -306,7 +321,7 @@ def add_tombstones(entries, only_new=False):
             continue
         e = {"company": r.get("company", ""), "title": r.get("title", ""), "job_id": r["job_id"], "decision": "dq",
              "reason": "removed: " + r.get("reason", "(no reason recorded)"),
-             "seen": [{"search": "saved", "date": r.get("removed")}], "source": "removed.json"}
+             "seen": [{"search": "saved", "date": r.get("removed")}], "source": "removed.json", "read": True}
         old = pick([x for x in entries if key(x["company"], x["title"]) == key(e["company"], e["title"])],
                    {r["job_id"]}) if e["company"] else None
         if old is None:
@@ -319,7 +334,7 @@ def add_tombstones(entries, only_new=False):
         later = gone is None or any((to_date(s.get("date")) or gone) > gone for s in sightings(old))
         old["seen"] = sightings(old) + [s for s in e["seen"] if s not in sightings(old)]
         if not later:
-            old["decision"], old["reason"] = e["decision"], e["reason"]
+            old["decision"], old["reason"], old["read"] = e["decision"], e["reason"], True
         if not old.get("job_id"):
             old["job_id"] = e["job_id"]
     return removed
@@ -366,6 +381,7 @@ def add(path):
 
 WAS_BLOCKED = "flag (blocklisted before)"
 OTHER = "flag (other posting)"
+UNREAD = "recheck (DQ'd unread)"
 
 
 def check(path):
@@ -422,9 +438,11 @@ def check(path):
         if hit:
             # Company-group cuts are not judgments on the job itself (rule changed 2026-11-17): flag, don't skip.
             group_cut = "company group" in (hit.get("reason") or "")
+            action = "skip" if hit["decision"] == "dq" and not group_cut else "flag"
+            if action == "skip" and not hit.get("read"):
+                action = UNREAD  # DQ'd from the card alone: not final until the posting is read
             c["triaged"] = {"decision": hit["decision"], "reason": hit["reason"],
-                            "seen": (sightings(hit) or [None])[-1],
-                            "action": "skip" if hit["decision"] == "dq" and not group_cut else "flag"}
+                            "seen": (sightings(hit) or [None])[-1], "action": action}
             # A DQ'd listing back with terms not seen before (e.g. a higher salary, now remote): look again.
             changed = changed_terms(c, hit) if c["triaged"]["action"] == "skip" else {}
             if changed:
@@ -434,7 +452,8 @@ def check(path):
     write_json(Path(path), cards, indent=1)
     acts = [c["triaged"]["action"] if c["triaged"] else "new" for c in cards]
     print(f"{len(cards)} cards: {acts.count('skip (saved)')} skip (Saved), {acts.count('skip (viewed)')} skip (Viewed), "
-          f"{acts.count('skip (applied)')} skip (Applied), {acts.count('skip')} skip (DQ'd before), "
+          f"{acts.count('skip (applied)')} skip (Applied), {acts.count('skip')} skip (DQ'd before, posting read), "
+          f"{acts.count(UNREAD)} recheck (DQ'd before from the card alone: read the posting), "
           f"{acts.count('flag (terms changed)')} flag (DQ'd before, terms changed), "
           f"{acts.count('blocklist (confirm)')} blocklisted (confirm), "
           f"{acts.count('flag')} flag (kept before), "

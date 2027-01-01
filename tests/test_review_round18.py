@@ -105,7 +105,8 @@ class CompanyNames(SampleCase):
     def test_a_card_matches_an_earlier_decision_across_spellings(self):
         edit_json(self.data / "6-system/triaged.json", lambda d: d["entries"].append({
             "company": "The Quarry Analytics Company", "title": "Senior Product Manager", "decision": "dq",
-            "reason": "ad tech", "seen": [{"search": "S1", "date": "2026-11-09", "id": "S1-901"}], "source": "test"}))
+            "reason": "ad tech", "seen": [{"search": "S1", "date": "2026-11-09", "id": "S1-901"}], "source": "test",
+            "read": True}))
         cards = self.tmp / "cards.json"
         cards.write_text(json.dumps([{"n": 1, "company": "Quárry Analytics", "title": "Senior Product Manager",
                                       "location": "United States (Remote)", "status": []}]), encoding="utf-8")

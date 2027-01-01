@@ -7,8 +7,9 @@ from helpers import SampleCase
 import triaged
 
 
-def entry(company, title, seen, decision="dq", reason="no match"):
-    return {"company": company, "title": title, "decision": decision, "reason": reason, "seen": seen, "source": "test"}
+def entry(company, title, seen, decision="dq", reason="no match", read=True):
+    return {"company": company, "title": title, "decision": decision, "reason": reason, "seen": seen, "source": "test",
+            "read": read}
 
 
 class ChangedTerms(unittest.TestCase):
@@ -127,8 +128,9 @@ class CheckAndReport(SampleCase):
 
     def test_check_survives_entries_without_sightings(self):
         self.write_db([{"company": "Acme", "title": "Senior Product Manager", "decision": "dq", "reason": "x",
-                        "seen": []},
-                       {"company": "Globex", "title": "Principal Product Manager", "decision": "dq", "reason": "y"}])
+                        "seen": [], "read": True},
+                       {"company": "Globex", "title": "Principal Product Manager", "decision": "dq", "reason": "y",
+                        "read": True}])
         cards, _ = self.check([{"company": "Acme", "title": "Senior Product Manager", "status": []},
                                {"company": "Globex", "title": "Principal Product Manager", "status": []}])
         self.assertEqual([c["triaged"]["action"] for c in cards], ["skip", "skip"])

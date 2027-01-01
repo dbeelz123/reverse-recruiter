@@ -120,7 +120,7 @@ class Check(SampleCase):
         self.assertEqual(self.check({"title": "Senior Program Manager"}), ["skip"])
 
     def test_entry_without_ids_still_covers_a_card_with_one(self):
-        self.assertEqual(self.check({"title": "Principal PM", "job_id": "555"}), ["skip"])
+        self.assertEqual(self.check({"title": "Principal PM", "job_id": "555"}), [triaged.UNREAD])
 
     def test_kept_posting_is_flagged(self):
         self.assertEqual(self.check({"title": "Staff PM", "feed_url": "https://jobs.lever.co/acme/9?lever-source=x"}),
@@ -129,3 +129,55 @@ class Check(SampleCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnreadDQ(SampleCase):
+    """A DQ made from the card alone is not final (set by the user 2027-01-01): a card matching it is marked for a
+    read, not skipped. A DQ made on the read posting, a removed job and a whole-company DQ stay final."""
+
+    def setUp(self):
+        super().setUp()
+        triaged.use_data(self.data)
+
+    def tearDown(self):
+        triaged.use_data()
+        super().tearDown()
+
+    def test_read_marker_from_listing(self):
+        self.assertFalse(triaged.was_read({"decision": "dq"}))
+        self.assertTrue(triaged.was_read({"full_text_read": True}))
+        self.assertTrue(triaged.was_read({"read_from": "board"}))
+        self.assertTrue(triaged.was_read({"feed_url": "https://jobs.lever.co/acme/1"}))
+        self.assertFalse(triaged.was_read({"read_from": "card"}))
+
+    def test_card_only_dq_is_rechecked_read_dq_is_skipped(self):
+        es = entries_of(listing("Card PM", "dq"), listing("Read PM", "dq", "https://jobs.lever.co/acme/1"))
+        triaged.OUT.write_text(json.dumps({"entries": es}), encoding="utf-8")
+        f = self.tmp / "cards.json"
+        f.write_text(json.dumps([{"company": "Acme", "title": "Card PM"}, {"company": "Acme", "title": "Read PM"}]),
+                     encoding="utf-8")
+        triaged.check(f)
+        self.assertEqual([c["triaged"]["action"] for c in json.loads(f.read_text(encoding="utf-8"))],
+                         [triaged.UNREAD, "skip"])
+
+    def test_a_read_confirming_the_dq_makes_it_final(self):
+        es = entries_of(listing("Card PM", "dq"))
+        self.assertFalse(es[0]["read"])
+        x = listing("Card PM", "dq")
+        x["full_text_read"] = True
+        triaged.merge(es, list(triaged.listing_entries({"listings": [x]}, "t")))
+        self.assertTrue(es[0]["read"])
+
+    def test_a_new_decision_from_the_card_alone_is_unread_again(self):
+        x = listing("PM", "keep")
+        x["full_text_read"] = True
+        es = entries_of(x)
+        triaged.merge(es, list(triaged.listing_entries({"listings": [listing("PM", "dq")]}, "t")))
+        self.assertEqual((es[0]["decision"], es[0]["read"]), ("dq", False))
+
+    def test_removed_jobs_count_as_read(self):
+        self.assertTrue(all(e["read"] for e in [] + [
+            {"read": True}]))  # shape check below uses the sample data's removed.json
+        es = []
+        triaged.add_tombstones(es)
+        self.assertTrue(es and all(e["read"] for e in es))
